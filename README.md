@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # NOVA-LM
 
 A small decoder-only language model built from scratch using PyTorch.
@@ -35,3 +36,7 @@ LLM frameworks or pretrained model weights.
 - NumPy
 - FastAPI (later)
 - pytest 
+=======
+# nova-lm
+NOVA-LM: a from-scratch small language model with custom tokenizer, training loop, and inference pipeline.
+>>>>>>> ee346e5fd2fc29b877db130d4f33d5c0e9921278
