@@ -1,0 +1,21 @@
+[project]
+name = "nova-lm"
+version = "0.1.0"
+description = "A small decoder-only language model built from scratch"
+requires-python = ">=3.10"
+dependencies = [
+    "torch",
+    "numpy",
+    "tqdm",
+    "pyyaml"
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "ruff"
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
