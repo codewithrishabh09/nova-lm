@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: nova-lm
+Version: 0.1.0
+Summary: A small decoder-only language model built from scratch
+Requires-Python: >=3.10
+License-File: LICENSE
+Requires-Dist: torch
+Requires-Dist: numpy
+Requires-Dist: tqdm
+Requires-Dist: pyyaml
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: ruff; extra == "dev"
+Dynamic: license-file

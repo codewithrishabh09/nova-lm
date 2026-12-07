@@ -1,0 +1,8 @@
+torch
+numpy
+tqdm
+pyyaml
+
+[dev]
+pytest
+ruff
