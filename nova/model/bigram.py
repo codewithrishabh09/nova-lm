@@ -1,5 +1,6 @@
 import torch
 from torch import nn
+import torch.nn.functional as F
 
 
 class BigramLanguageModel(nn.Module):
@@ -18,44 +19,21 @@ class BigramLanguageModel(nn.Module):
         idx: torch.Tensor,
         targets: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """
-        Args:
-            idx:
-                Input token IDs with shape (batch_size, sequence_length).
 
-            targets:
-                Expected next-token IDs with the same shape as idx.
-
-        Returns:
-            logits:
-                Shape (batch_size, sequence_length, vocab_size).
-
-            loss:
-                Cross-entropy loss if targets are provided.
-        """
-
-        logits = self.token_embedding_table(idx)
+        logits = self.token_embedding_table(idx)  # (B, T, C)
 
         loss = None
 
         if targets is not None:
-            batch_size, sequence_length, vocab_size = logits.shape
+            B, T, C = logits.shape
 
-            logits = logits.view(
-                batch_size * sequence_length,
-                vocab_size,
-            )
+            # IMPORTANT: do NOT overwrite logits
+            logits_flat = logits.view(B * T, C)
+            targets_flat = targets.view(B * T)
 
-            targets = targets.view(
-                batch_size * sequence_length
-            )
+            loss = F.cross_entropy(logits_flat, targets_flat)
 
-            loss = nn.functional.cross_entropy(
-                logits,
-                targets,
-            )
-
-        return logits, loss
+        return logits, loss  # always return the original 3D shape
 
     @torch.no_grad()
     def generate(
@@ -63,27 +41,12 @@ class BigramLanguageModel(nn.Module):
         idx: torch.Tensor,
         max_new_tokens: int,
     ) -> torch.Tensor:
-        """Generate new tokens from an initial sequence."""
 
         for _ in range(max_new_tokens):
             logits, _ = self(idx)
-
-            # We only care about the last token.
             logits = logits[:, -1, :]
-
-            # Convert logits into probabilities.
             probabilities = torch.softmax(logits, dim=-1)
-
-            # Sample the next token.
-            next_token = torch.multinomial(
-                probabilities,
-                num_samples=1,
-            )
-
-            # Append the new token.
-            idx = torch.cat(
-                (idx, next_token),
-                dim=1,
-            )
+            next_token = torch.multinomial(probabilities, num_samples=1)
+            idx = torch.cat((idx, next_token), dim=1)
 
         return idx
