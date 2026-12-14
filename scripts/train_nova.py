@@ -8,6 +8,7 @@ from nova.tokenizer.character import CharacterTokenizer
 
 DATA_PATH = "data/raw/tiny.txt"
 
+BLOCK_SIZE = 16
 BATCH_SIZE = 2
 MAX_STEPS = 300
 LEARNING_RATE = 3e-3
@@ -28,7 +29,7 @@ def get_batch(
     targets = []
 
     for index in indices:
-        x, y = dataset[index]
+        x, y = dataset[int(index)]
         inputs.append(x)
         targets.append(y)
 
@@ -46,19 +47,17 @@ def main() -> None:
 
     tokenizer = CharacterTokenizer(text)
 
-    tokens = torch.tensor(
-        tokenizer.encode(text),
-        dtype=torch.long,
-    )
+    # The dataset expects a plain list of ints and builds the tensor itself.
+    token_ids = tokenizer.encode(text)
 
     dataset = LanguageModelDataset(
-        tokens=tokens,
-        block_size=16,
+        token_ids=token_ids,
+        block_size=BLOCK_SIZE,
     )
 
     config = NOVAConfig(
         vocab_size=tokenizer.vocab_size,
-        block_size=16,
+        block_size=BLOCK_SIZE,
         embedding_dim=16,
         num_heads=4,
         num_layers=2,
