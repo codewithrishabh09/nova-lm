@@ -10,10 +10,19 @@ from nova.training.evaluate import estimate_loss
 
 DATA_PATH = "data/raw/tiny.txt"
 
+BLOCK_SIZE = 8
+TRAIN_RATIO = 0.8
 BATCH_SIZE = 2
 MAX_STEPS = 300
 LEARNING_RATE = 3e-3
 LOG_INTERVAL = 25
+
+
+def to_list(tokens) -> list[int]:
+    """LanguageModelDataset expects a plain list of ints."""
+    if isinstance(tokens, torch.Tensor):
+        return tokens.tolist()
+    return list(tokens)
 
 
 def get_batch(
@@ -30,7 +39,7 @@ def get_batch(
     targets = []
 
     for index in indices:
-        x, y = dataset[index]
+        x, y = dataset[int(index)]
         inputs.append(x)
         targets.append(y)
 
@@ -55,24 +64,30 @@ def main() -> None:
 
     train_tokens, val_tokens = train_val_split(
         tokens,
-        train_ratio=0.9,
+        train_ratio=TRAIN_RATIO,
     )
 
-    block_size = 16
+    if len(train_tokens) <= BLOCK_SIZE or len(val_tokens) <= BLOCK_SIZE:
+        raise SystemExit(
+            f"Split too small: train={len(train_tokens)}, "
+            f"val={len(val_tokens)}, BLOCK_SIZE={BLOCK_SIZE}. "
+            "Use a longer data/raw/tiny.txt, a smaller BLOCK_SIZE, "
+            "or a lower TRAIN_RATIO."
+        )
 
     train_dataset = LanguageModelDataset(
-        tokens=train_tokens,
-        block_size=block_size,
+        token_ids=to_list(train_tokens),
+        block_size=BLOCK_SIZE,
     )
 
     val_dataset = LanguageModelDataset(
-        tokens=val_tokens,
-        block_size=block_size,
+        token_ids=to_list(val_tokens),
+        block_size=BLOCK_SIZE,
     )
 
     config = NOVAConfig(
         vocab_size=tokenizer.vocab_size,
-        block_size=block_size,
+        block_size=BLOCK_SIZE,
         embedding_dim=16,
         num_heads=4,
         num_layers=2,
