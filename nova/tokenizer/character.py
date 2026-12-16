@@ -1,7 +1,13 @@
-class CharacterTokenizer:
-    """Simple character-level tokenizer."""
+from __future__ import annotations
 
+from typing import Iterable
+
+
+class CharacterTokenizer:
     def __init__(self, text: str) -> None:
+        if not text:
+            raise ValueError("text must not be empty")
+
         characters = sorted(set(text))
 
         self.stoi = {
@@ -19,13 +25,15 @@ class CharacterTokenizer:
         return len(self.stoi)
 
     def encode(self, text: str) -> list[int]:
-        """Convert text into token IDs."""
-
-        unknown = set(text) - set(self.stoi)
+        unknown = [
+            character
+            for character in text
+            if character not in self.stoi
+        ]
 
         if unknown:
             raise ValueError(
-                f"Unknown characters encountered: {sorted(unknown)}"
+                f"Unknown characters: {unknown}"
             )
 
         return [
@@ -33,21 +41,41 @@ class CharacterTokenizer:
             for character in text
         ]
 
-    def decode(self, tokens: list[int]) -> str:
-        """Convert token IDs back into text."""
+    def decode(self, tokens: Iterable[int]) -> str:
+        decoded = []
 
-        unknown = [
-            token
-            for token in tokens
-            if token not in self.itos
-        ]
+        for token in tokens:
+            if token not in self.itos:
+                raise ValueError(
+                    f"Unknown token id: {token}"
+                )
 
-        if unknown:
-            raise ValueError(
-                f"Unknown token IDs encountered: {unknown}"
+            decoded.append(
+                self.itos[token]
             )
 
-        return "".join(
-            self.itos[token]
-            for token in tokens
-        )
+        return "".join(decoded)
+
+    def to_dict(self) -> dict:
+        return {
+            "stoi": self.stoi,
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: dict,
+    ) -> "CharacterTokenizer":
+        tokenizer = cls.__new__(cls)
+
+        tokenizer.stoi = {
+            str(character): int(index)
+            for character, index in data["stoi"].items()
+        }
+
+        tokenizer.itos = {
+            index: character
+            for character, index in tokenizer.stoi.items()
+        }
+
+        return tokenizer
