@@ -1,0 +1,97 @@
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from nova.config import NOVAConfig
+from nova.model.nova_lm import NOVALM
+
+
+def save_checkpoint(
+    path: str | Path,
+    model: NOVALM,
+    optimizer: torch.optim.Optimizer,
+    step: int,
+    train_loss: float,
+    val_loss: float,
+) -> None:
+    checkpoint_path = Path(path)
+
+    checkpoint_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    checkpoint = {
+        "step": step,
+        "train_loss": train_loss,
+        "val_loss": val_loss,
+        "model_state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "config": {
+            "vocab_size": model.config.vocab_size,
+            "block_size": model.config.block_size,
+            "embedding_dim": model.config.embedding_dim,
+            "num_heads": model.config.num_heads,
+            "num_layers": model.config.num_layers,
+            "dropout": model.config.dropout,
+        },
+    }
+
+    torch.save(
+        checkpoint,
+        checkpoint_path,
+    )
+
+
+def load_checkpoint(
+    path: str | Path,
+) -> tuple[
+    NOVALM,
+    torch.optim.Optimizer,
+    dict[str, Any],
+]:
+    checkpoint_path = Path(path)
+
+    if not checkpoint_path.exists():
+        raise FileNotFoundError(
+            f"Checkpoint not found: {checkpoint_path}"
+        )
+
+    checkpoint = torch.load(
+        checkpoint_path,
+        map_location="cpu",
+    )
+
+    config_data = checkpoint["config"]
+
+    config = NOVAConfig(
+        vocab_size=config_data["vocab_size"],
+        block_size=config_data["block_size"],
+        embedding_dim=config_data["embedding_dim"],
+        num_heads=config_data["num_heads"],
+        num_layers=config_data["num_layers"],
+        dropout=config_data["dropout"],
+    )
+
+    model = NOVALM(config)
+
+    model.load_state_dict(
+        checkpoint["model_state_dict"]
+    )
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+    )
+
+    optimizer.load_state_dict(
+        checkpoint["optimizer_state_dict"]
+    )
+
+    metadata = {
+        "step": checkpoint["step"],
+        "train_loss": checkpoint["train_loss"],
+        "val_loss": checkpoint["val_loss"],
+    }
+
+    return model, optimizer, metadata
