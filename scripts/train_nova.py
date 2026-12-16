@@ -5,10 +5,12 @@ from nova.data.language_dataset import LanguageModelDataset
 from nova.data.split import train_val_split
 from nova.model.nova_lm import NOVALM
 from nova.tokenizer.character import CharacterTokenizer
+from nova.training.checkpoint import save_checkpoint
 from nova.training.evaluate import estimate_loss
 
 
 DATA_PATH = "data/raw/tiny.txt"
+CHECKPOINT_PATH = "checkpoints/nova-lm.pt"
 
 BLOCK_SIZE = 8
 TRAIN_RATIO = 0.8
@@ -52,7 +54,11 @@ def get_batch(
 def main() -> None:
     torch.manual_seed(42)
 
-    with open(DATA_PATH, "r", encoding="utf-8") as file:
+    with open(
+        DATA_PATH,
+        "r",
+        encoding="utf-8",
+    ) as file:
         text = file.read()
 
     tokenizer = CharacterTokenizer(text)
@@ -116,6 +122,9 @@ def main() -> None:
     print(f"Steps            : {MAX_STEPS}")
     print()
 
+    last_train_loss = 0.0
+    last_val_loss = 0.0
+
     for step in range(MAX_STEPS):
         inputs, targets = get_batch(
             train_dataset,
@@ -139,7 +148,7 @@ def main() -> None:
         optimizer.step()
 
         if step % LOG_INTERVAL == 0:
-            train_loss = estimate_loss(
+            last_train_loss = estimate_loss(
                 model,
                 inputs,
                 targets,
@@ -150,7 +159,7 @@ def main() -> None:
                 BATCH_SIZE,
             )
 
-            val_loss = estimate_loss(
+            last_val_loss = estimate_loss(
                 model,
                 val_inputs,
                 val_targets,
@@ -158,12 +167,22 @@ def main() -> None:
 
             print(
                 f"step={step:04d} "
-                f"train_loss={train_loss:.4f} "
-                f"val_loss={val_loss:.4f}"
+                f"train_loss={last_train_loss:.4f} "
+                f"val_loss={last_val_loss:.4f}"
             )
+
+    save_checkpoint(
+        path=CHECKPOINT_PATH,
+        model=model,
+        optimizer=optimizer,
+        step=MAX_STEPS,
+        train_loss=last_train_loss,
+        val_loss=last_val_loss,
+    )
 
     print()
     print("Training complete.")
+    print(f"Checkpoint saved to: {CHECKPOINT_PATH}")
 
 
 if __name__ == "__main__":
