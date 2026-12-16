@@ -178,6 +178,7 @@ def main() -> None:
         step=MAX_STEPS,
         train_loss=last_train_loss,
         val_loss=last_val_loss,
+        tokenizer=tokenizer,
     )
 
     print()
