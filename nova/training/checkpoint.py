@@ -5,6 +5,7 @@ import torch
 
 from nova.config import NOVAConfig
 from nova.model.nova_lm import NOVALM
+from nova.tokenizer.character import CharacterTokenizer
 
 
 def save_checkpoint(
@@ -14,6 +15,7 @@ def save_checkpoint(
     step: int,
     train_loss: float,
     val_loss: float,
+    tokenizer: CharacterTokenizer,
 ) -> None:
     checkpoint_path = Path(path)
 
@@ -36,6 +38,7 @@ def save_checkpoint(
             "num_layers": model.config.num_layers,
             "dropout": model.config.dropout,
         },
+        "tokenizer": tokenizer.to_dict(),
     }
 
     torch.save(
@@ -50,6 +53,7 @@ def load_checkpoint(
     NOVALM,
     torch.optim.Optimizer,
     dict[str, Any],
+    CharacterTokenizer,
 ]:
     checkpoint_path = Path(path)
 
@@ -94,4 +98,13 @@ def load_checkpoint(
         "val_loss": checkpoint["val_loss"],
     }
 
-    return model, optimizer, metadata
+    tokenizer = CharacterTokenizer.from_dict(
+        checkpoint["tokenizer"]
+    )
+
+    return (
+        model,
+        optimizer,
+        metadata,
+        tokenizer,
+    )
