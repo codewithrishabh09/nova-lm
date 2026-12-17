@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import torch
 
 from nova.config import NOVAConfig
@@ -6,60 +8,86 @@ from nova.data.split import train_val_split
 from nova.model.nova_lm import NOVALM
 from nova.tokenizer.character import CharacterTokenizer
 from nova.training.trainer import Trainer, TrainingConfig
+from nova.utils.reproducibility import set_seed
 
 
-DATA_PATH = "data/raw/tiny.txt"
-CHECKPOINT_PATH = "checkpoints/nova-lm.pt"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DATA_PATH = PROJECT_ROOT / "data" / "raw" / "tiny.txt"
+CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "nova-lm.pt"
+
+SEED = 42
+
+BLOCK_SIZE = 8
+TRAIN_RATIO = 0.8
 
 
-def main() -> None:
-    torch.manual_seed(42)
+def load_text(path: Path) -> str:
+    if not path.exists():
+        raise FileNotFoundError(f"Training data not found: {path}")
 
-    with open(
-        DATA_PATH,
-        "r",
-        encoding="utf-8",
-    ) as file:
-        text = file.read()
+    return path.read_text(encoding="utf-8")
 
-    tokenizer = CharacterTokenizer(text)
 
-    tokens = torch.tensor(
-        tokenizer.encode(text),
-        dtype=torch.long,
-    )
+def to_list(tokens) -> list[int]:
+    """LanguageModelDataset expects a plain list of ints."""
+    if isinstance(tokens, torch.Tensor):
+        return tokens.tolist()
+
+    return list(tokens)
+
+
+def build_datasets(
+    tokenizer: CharacterTokenizer,
+    text: str,
+) -> tuple[LanguageModelDataset, LanguageModelDataset]:
+    tokens = tokenizer.encode(text)
 
     train_tokens, val_tokens = train_val_split(
         tokens,
-        train_ratio=0.9,
+        train_ratio=TRAIN_RATIO,
     )
 
-    block_size = 16
+    if len(train_tokens) <= BLOCK_SIZE or len(val_tokens) <= BLOCK_SIZE:
+        raise SystemExit(
+            f"Split too small: train={len(train_tokens)}, "
+            f"val={len(val_tokens)}, BLOCK_SIZE={BLOCK_SIZE}. "
+            "Use a longer data/raw/tiny.txt, a smaller BLOCK_SIZE, "
+            "or a lower TRAIN_RATIO."
+        )
 
     train_dataset = LanguageModelDataset(
-        tokens=train_tokens,
-        block_size=block_size,
+        token_ids=to_list(train_tokens),
+        block_size=BLOCK_SIZE,
     )
 
     val_dataset = LanguageModelDataset(
-        tokens=val_tokens,
-        block_size=block_size,
+        token_ids=to_list(val_tokens),
+        block_size=BLOCK_SIZE,
     )
+
+    return train_dataset, val_dataset
+
+
+def main() -> None:
+    set_seed(SEED)
+
+    print("Loading training data...")
+    text = load_text(DATA_PATH)
+
+    # The tokenizer builds its vocabulary from the text in its constructor.
+    tokenizer = CharacterTokenizer(text)
+
+    print(f"Vocabulary size: {tokenizer.vocab_size}")
+
+    train_dataset, val_dataset = build_datasets(tokenizer, text)
 
     model_config = NOVAConfig(
         vocab_size=tokenizer.vocab_size,
-        block_size=block_size,
+        block_size=BLOCK_SIZE,
         embedding_dim=16,
         num_heads=4,
         num_layers=2,
         dropout=0.0,
-    )
-
-    model = NOVALM(model_config)
-
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=3e-3,
     )
 
     training_config = TrainingConfig(
@@ -68,6 +96,13 @@ def main() -> None:
         learning_rate=3e-3,
         log_interval=25,
         gradient_clip=1.0,
+    )
+
+    model = NOVALM(model_config)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=training_config.learning_rate,
     )
 
     trainer = Trainer(
@@ -80,7 +115,18 @@ def main() -> None:
         checkpoint_path=CHECKPOINT_PATH,
     )
 
+    print("Starting training...")
+    print(f"Train samples: {len(train_dataset)}")
+    print(f"Validation samples: {len(val_dataset)}")
+    print(f"Max steps: {training_config.max_steps}")
+    print(f"Batch size: {training_config.batch_size}")
+    print()
+
     trainer.train()
+
+    print()
+    print("Training complete.")
+    print(f"Checkpoint saved to: {CHECKPOINT_PATH}")
 
 
 if __name__ == "__main__":
