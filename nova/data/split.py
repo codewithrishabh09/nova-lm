@@ -1,10 +1,19 @@
+from collections.abc import Sequence
+
 import torch
 
 
 def train_val_split(
-    tokens: torch.Tensor,
+    tokens: torch.Tensor | Sequence[int],
     train_ratio: float = 0.9,
 ) -> tuple[torch.Tensor, torch.Tensor]:
+    # Accept plain lists of token ids (e.g. tokenizer.encode output).
+    if not isinstance(tokens, torch.Tensor):
+        tokens = torch.tensor(
+            list(tokens),
+            dtype=torch.long,
+        )
+
     if tokens.ndim != 1:
         raise ValueError("tokens must be a 1D tensor")
 
