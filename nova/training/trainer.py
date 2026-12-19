@@ -8,7 +8,7 @@ from nova.data.batching import sample_batch
 from nova.data.language_dataset import LanguageModelDataset
 from nova.tokenizer.character import CharacterTokenizer
 from nova.training.checkpoint import save_checkpoint
-from nova.training.evaluate import estimate_loss
+from nova.training.evaluate import average_loss, estimate_loss
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,7 @@ class TrainingConfig:
     learning_rate: float = 3e-3
     log_interval: int = 25
     gradient_clip: float = 1.0
+    eval_batches: int = 4
 
     def __post_init__(self) -> None:
         if self.max_steps <= 0:
@@ -34,6 +35,9 @@ class TrainingConfig:
 
         if self.gradient_clip <= 0:
             raise ValueError("gradient_clip must be positive")
+
+        if self.eval_batches <= 0:
+            raise ValueError("eval_batches must be positive")
 
 
 class Trainer:
@@ -62,9 +66,6 @@ class Trainer:
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Sample a batch using vectorized tensor indexing.
-
-        Instead of iterating over dataset indices in Python,
-        the complete batch is created with tensor operations.
         """
         return sample_batch(
             tokens=dataset.tokens,
@@ -101,27 +102,41 @@ class Trainer:
 
         return loss.item()
 
+    def evaluate_dataset(
+        self,
+        dataset: LanguageModelDataset,
+    ) -> float:
+        """
+        Estimate loss using multiple random batches.
+
+        Averaging several batches gives us a more stable
+        estimate than evaluating a single random batch.
+        """
+        losses: list[float] = []
+
+        for _ in range(self.config.eval_batches):
+            inputs, targets = self.get_batch(
+                dataset,
+                self.config.batch_size,
+            )
+
+            loss = estimate_loss(
+                self.model,
+                inputs,
+                targets,
+            )
+
+            losses.append(loss)
+
+        return average_loss(losses)
+
     def evaluate(self) -> tuple[float, float]:
-        train_inputs, train_targets = self.get_batch(
+        train_loss = self.evaluate_dataset(
             self.train_dataset,
-            self.config.batch_size,
         )
 
-        val_inputs, val_targets = self.get_batch(
+        val_loss = self.evaluate_dataset(
             self.val_dataset,
-            self.config.batch_size,
-        )
-
-        train_loss = estimate_loss(
-            self.model,
-            train_inputs,
-            train_targets,
-        )
-
-        val_loss = estimate_loss(
-            self.model,
-            val_inputs,
-            val_targets,
         )
 
         return train_loss, val_loss
