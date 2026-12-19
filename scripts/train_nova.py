@@ -102,6 +102,7 @@ def main() -> None:
         learning_rate=3e-3,
         log_interval=25,
         gradient_clip=1.0,
+        eval_batches=4,
     )
 
     model = NOVALM(model_config)
