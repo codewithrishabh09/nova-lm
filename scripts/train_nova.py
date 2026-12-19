@@ -18,6 +18,10 @@ CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "nova-lm.pt"
 
 SEED = 42
 
+# Small values so the validation split works on the tiny sample corpus.
+BLOCK_SIZE = 8
+TRAIN_RATIO = 0.8
+
 
 def load_text(path: Path) -> str:
     if not path.exists():
@@ -35,17 +39,27 @@ def build_datasets(
 
     train_tokens, val_tokens = train_val_split(
         tokens,
-        train_ratio=0.9,
+        train_ratio=TRAIN_RATIO,
     )
+
+    block_size = model_config.block_size
+
+    if len(train_tokens) <= block_size or len(val_tokens) <= block_size:
+        raise SystemExit(
+            f"Split too small: train={len(train_tokens)}, "
+            f"val={len(val_tokens)}, block_size={block_size}. "
+            "Use a longer data/raw/tiny.txt, a smaller BLOCK_SIZE, "
+            "or a lower TRAIN_RATIO."
+        )
 
     train_dataset = LanguageModelDataset(
         train_tokens,
-        block_size=model_config.block_size,
+        block_size=block_size,
     )
 
     val_dataset = LanguageModelDataset(
         val_tokens,
-        block_size=model_config.block_size,
+        block_size=block_size,
     )
 
     return train_dataset, val_dataset
@@ -62,13 +76,18 @@ def main() -> None:
     print(f"Raw characters: {len(raw_text)}")
     print(f"Prepared characters: {len(text)}")
 
-    tokenizer = CharacterTokenizer()
-    tokenizer.fit(text)
+    # The tokenizer builds its vocabulary from the text in its constructor.
+    tokenizer = CharacterTokenizer(text)
 
     print(f"Vocabulary size: {tokenizer.vocab_size}")
 
     model_config = NOVAConfig(
         vocab_size=tokenizer.vocab_size,
+        block_size=BLOCK_SIZE,
+        embedding_dim=16,
+        num_heads=4,
+        num_layers=2,
+        dropout=0.0,
     )
 
     train_dataset, val_dataset = build_datasets(
