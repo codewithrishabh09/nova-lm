@@ -32,10 +32,10 @@ class LanguageModelDataset(Dataset):
                 "token_ids must contain more tokens than block_size"
             )
 
-        self.data = torch.tensor(
+        self.data = torch.as_tensor(
             token_ids,
             dtype=torch.long,
-        )
+        ).clone()
 
         self.block_size = block_size
 
