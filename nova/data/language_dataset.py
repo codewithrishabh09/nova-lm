@@ -39,6 +39,11 @@ class LanguageModelDataset(Dataset):
 
         self.block_size = block_size
 
+    @property
+    def tokens(self) -> torch.Tensor:
+        """Return the underlying token sequence for vectorized sampling."""
+        return self.data
+
     def __len__(self) -> int:
         return len(self.data) - self.block_size
 
