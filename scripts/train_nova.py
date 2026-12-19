@@ -3,6 +3,7 @@ from pathlib import Path
 import torch
 
 from nova.config import NOVAConfig
+from nova.data.corpus import prepare_corpus
 from nova.data.language_dataset import LanguageModelDataset
 from nova.data.split import train_val_split
 from nova.model.nova_lm import NOVALM
@@ -17,9 +18,6 @@ CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "nova-lm.pt"
 
 SEED = 42
 
-BLOCK_SIZE = 8
-TRAIN_RATIO = 0.8
-
 
 def load_text(path: Path) -> str:
     if not path.exists():
@@ -28,41 +26,26 @@ def load_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def to_list(tokens) -> list[int]:
-    """LanguageModelDataset expects a plain list of ints."""
-    if isinstance(tokens, torch.Tensor):
-        return tokens.tolist()
-
-    return list(tokens)
-
-
 def build_datasets(
-    tokenizer: CharacterTokenizer,
     text: str,
+    tokenizer: CharacterTokenizer,
+    model_config: NOVAConfig,
 ) -> tuple[LanguageModelDataset, LanguageModelDataset]:
     tokens = tokenizer.encode(text)
 
     train_tokens, val_tokens = train_val_split(
         tokens,
-        train_ratio=TRAIN_RATIO,
+        train_ratio=0.9,
     )
 
-    if len(train_tokens) <= BLOCK_SIZE or len(val_tokens) <= BLOCK_SIZE:
-        raise SystemExit(
-            f"Split too small: train={len(train_tokens)}, "
-            f"val={len(val_tokens)}, BLOCK_SIZE={BLOCK_SIZE}. "
-            "Use a longer data/raw/tiny.txt, a smaller BLOCK_SIZE, "
-            "or a lower TRAIN_RATIO."
-        )
-
     train_dataset = LanguageModelDataset(
-        token_ids=to_list(train_tokens),
-        block_size=BLOCK_SIZE,
+        train_tokens,
+        block_size=model_config.block_size,
     )
 
     val_dataset = LanguageModelDataset(
-        token_ids=to_list(val_tokens),
-        block_size=BLOCK_SIZE,
+        val_tokens,
+        block_size=model_config.block_size,
     )
 
     return train_dataset, val_dataset
@@ -72,22 +55,26 @@ def main() -> None:
     set_seed(SEED)
 
     print("Loading training data...")
-    text = load_text(DATA_PATH)
 
-    # The tokenizer builds its vocabulary from the text in its constructor.
-    tokenizer = CharacterTokenizer(text)
+    raw_text = load_text(DATA_PATH)
+    text = prepare_corpus(raw_text)
+
+    print(f"Raw characters: {len(raw_text)}")
+    print(f"Prepared characters: {len(text)}")
+
+    tokenizer = CharacterTokenizer()
+    tokenizer.fit(text)
 
     print(f"Vocabulary size: {tokenizer.vocab_size}")
 
-    train_dataset, val_dataset = build_datasets(tokenizer, text)
-
     model_config = NOVAConfig(
         vocab_size=tokenizer.vocab_size,
-        block_size=BLOCK_SIZE,
-        embedding_dim=16,
-        num_heads=4,
-        num_layers=2,
-        dropout=0.0,
+    )
+
+    train_dataset, val_dataset = build_datasets(
+        text=text,
+        tokenizer=tokenizer,
+        model_config=model_config,
     )
 
     training_config = TrainingConfig(
@@ -115,6 +102,7 @@ def main() -> None:
         checkpoint_path=CHECKPOINT_PATH,
     )
 
+    print()
     print("Starting training...")
     print(f"Train samples: {len(train_dataset)}")
     print(f"Validation samples: {len(val_dataset)}")
