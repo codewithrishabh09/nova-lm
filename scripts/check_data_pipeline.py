@@ -39,7 +39,7 @@ def main() -> None:
 
     train_tokens, val_tokens = train_val_split(
         tokens,
-        train_ratio=0.9,
+        train_ratio=0.8,
     )
 
     print(f"Train tokens: {len(train_tokens)}")
