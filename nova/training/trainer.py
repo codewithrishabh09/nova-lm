@@ -1,12 +1,14 @@
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
+from torch import nn
 
+from nova.data.batching import sample_batch
 from nova.data.language_dataset import LanguageModelDataset
-from nova.model.nova_lm import NOVALM
+from nova.tokenizer.character import CharacterTokenizer
 from nova.training.checkpoint import save_checkpoint
 from nova.training.evaluate import estimate_loss
-from nova.tokenizer.character import CharacterTokenizer
 
 
 @dataclass(frozen=True)
@@ -19,79 +21,55 @@ class TrainingConfig:
 
     def __post_init__(self) -> None:
         if self.max_steps <= 0:
-            raise ValueError(
-                "max_steps must be positive"
-            )
+            raise ValueError("max_steps must be positive")
 
         if self.batch_size <= 0:
-            raise ValueError(
-                "batch_size must be positive"
-            )
+            raise ValueError("batch_size must be positive")
 
         if self.learning_rate <= 0:
-            raise ValueError(
-                "learning_rate must be positive"
-            )
+            raise ValueError("learning_rate must be positive")
 
         if self.log_interval <= 0:
-            raise ValueError(
-                "log_interval must be positive"
-            )
+            raise ValueError("log_interval must be positive")
 
         if self.gradient_clip <= 0:
-            raise ValueError(
-                "gradient_clip must be positive"
-            )
+            raise ValueError("gradient_clip must be positive")
 
 
 class Trainer:
     def __init__(
         self,
-        model: NOVALM,
+        model: nn.Module,
         optimizer: torch.optim.Optimizer,
         train_dataset: LanguageModelDataset,
         val_dataset: LanguageModelDataset,
         tokenizer: CharacterTokenizer,
         config: TrainingConfig,
-        checkpoint_path: str,
+        checkpoint_path: Path,
     ) -> None:
         self.model = model
         self.optimizer = optimizer
-
         self.train_dataset = train_dataset
         self.val_dataset = val_dataset
-
         self.tokenizer = tokenizer
         self.config = config
-
         self.checkpoint_path = checkpoint_path
-
-        self.current_step = 0
-        self.last_train_loss = 0.0
-        self.last_val_loss = 0.0
 
     @staticmethod
     def get_batch(
         dataset: LanguageModelDataset,
         batch_size: int,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        indices = torch.randint(
-            0,
-            len(dataset),
-            (batch_size,),
-        )
+        """
+        Sample a batch using vectorized tensor indexing.
 
-        inputs = []
-        targets = []
-
-        for index in indices:
-            x, y = dataset[index]
-            inputs.append(x)
-            targets.append(y)
-
-        return (
-            torch.stack(inputs),
-            torch.stack(targets),
+        Instead of iterating over dataset indices in Python,
+        the complete batch is created with tensor operations.
+        """
+        return sample_batch(
+            tokens=dataset.tokens,
+            block_size=dataset.block_size,
+            batch_size=batch_size,
         )
 
     def train_step(self) -> float:
@@ -102,17 +80,15 @@ class Trainer:
             self.config.batch_size,
         )
 
-        self.optimizer.zero_grad()
-
         _, loss = self.model(
             inputs,
             targets,
         )
 
         if loss is None:
-            raise RuntimeError(
-                "Training loss was not computed"
-            )
+            raise RuntimeError("Model did not return a training loss")
+
+        self.optimizer.zero_grad(set_to_none=True)
 
         loss.backward()
 
@@ -150,57 +126,39 @@ class Trainer:
 
         return train_loss, val_loss
 
-    def save(self) -> None:
+    def save(
+        self,
+        step: int,
+        train_loss: float,
+        val_loss: float,
+    ) -> None:
         save_checkpoint(
             path=self.checkpoint_path,
             model=self.model,
             optimizer=self.optimizer,
-            step=self.current_step,
-            train_loss=self.last_train_loss,
-            val_loss=self.last_val_loss,
+            step=step,
+            train_loss=train_loss,
+            val_loss=val_loss,
             tokenizer=self.tokenizer,
         )
 
     def train(self) -> None:
-        print("Starting NOVA-LM training")
-        print(
-            f"Parameters: "
-            f"{sum(p.numel() for p in self.model.parameters()):,}"
-        )
-        print(
-            f"Steps: {self.config.max_steps}"
-        )
-        print()
+        for step in range(1, self.config.max_steps + 1):
+            loss = self.train_step()
 
-        for step in range(
-            self.config.max_steps
-        ):
-            self.current_step = step + 1
-
-            self.train_step()
-
-            if (
-                step % self.config.log_interval == 0
-                or step == self.config.max_steps - 1
-            ):
-                (
-                    self.last_train_loss,
-                    self.last_val_loss,
-                ) = self.evaluate()
+            if step % self.config.log_interval == 0:
+                train_loss, val_loss = self.evaluate()
 
                 print(
-                    f"step={self.current_step:04d} "
-                    f"train_loss="
-                    f"{self.last_train_loss:.4f} "
-                    f"val_loss="
-                    f"{self.last_val_loss:.4f}"
+                    f"step {step:04d} | "
+                    f"train loss {train_loss:.4f} | "
+                    f"val loss {val_loss:.4f}"
                 )
 
-        self.save()
+        train_loss, val_loss = self.evaluate()
 
-        print()
-        print("Training complete.")
-        print(
-            f"Checkpoint saved to: "
-            f"{self.checkpoint_path}"
+        self.save(
+            step=self.config.max_steps,
+            train_loss=train_loss,
+            val_loss=val_loss,
         )
