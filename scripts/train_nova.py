@@ -8,6 +8,7 @@ from nova.data.language_dataset import LanguageModelDataset
 from nova.data.split import train_val_split
 from nova.model.nova_lm import NOVALM
 from nova.tokenizer.character import CharacterTokenizer
+from nova.training.checkpoint import load_checkpoint
 from nova.training.trainer import Trainer, TrainingConfig
 from nova.utils.reproducibility import set_seed
 
@@ -18,6 +19,9 @@ CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "nova-lm.pt"
 
 SEED = 42
 
+# Set to True only when intentionally resuming training.
+RESUME_FROM_CHECKPOINT = False
+
 # Small values so the validation split works on the tiny sample corpus.
 BLOCK_SIZE = 8
 TRAIN_RATIO = 0.8
@@ -25,7 +29,9 @@ TRAIN_RATIO = 0.8
 
 def load_text(path: Path) -> str:
     if not path.exists():
-        raise FileNotFoundError(f"Training data not found: {path}")
+        raise FileNotFoundError(
+            f"Training data not found: {path}"
+        )
 
     return path.read_text(encoding="utf-8")
 
@@ -76,26 +82,6 @@ def main() -> None:
     print(f"Raw characters: {len(raw_text)}")
     print(f"Prepared characters: {len(text)}")
 
-    # The tokenizer builds its vocabulary from the text in its constructor.
-    tokenizer = CharacterTokenizer(text)
-
-    print(f"Vocabulary size: {tokenizer.vocab_size}")
-
-    model_config = NOVAConfig(
-        vocab_size=tokenizer.vocab_size,
-        block_size=BLOCK_SIZE,
-        embedding_dim=16,
-        num_heads=4,
-        num_layers=2,
-        dropout=0.0,
-    )
-
-    train_dataset, val_dataset = build_datasets(
-        text=text,
-        tokenizer=tokenizer,
-        model_config=model_config,
-    )
-
     training_config = TrainingConfig(
         max_steps=300,
         batch_size=2,
@@ -103,13 +89,58 @@ def main() -> None:
         log_interval=25,
         gradient_clip=1.0,
         eval_batches=4,
+        checkpoint_interval=100,
     )
 
-    model = NOVALM(model_config)
+    start_step = 0
 
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=training_config.learning_rate,
+    if RESUME_FROM_CHECKPOINT:
+        print()
+        print("Loading checkpoint...")
+
+        model, optimizer, metadata, tokenizer = load_checkpoint(
+            CHECKPOINT_PATH,
+        )
+
+        print(f"Resuming from step: {metadata['step']}")
+        print(f"Previous train loss: {metadata['train_loss']:.4f}")
+        print(f"Previous val loss: {metadata['val_loss']:.4f}")
+
+        model_config = model.config
+
+        if model_config.block_size != BLOCK_SIZE:
+            raise ValueError(
+                "Checkpoint block_size does not match "
+                f"BLOCK_SIZE={BLOCK_SIZE}"
+            )
+
+        start_step = metadata["step"]
+
+    else:
+        tokenizer = CharacterTokenizer(text)
+
+        print(f"Vocabulary size: {tokenizer.vocab_size}")
+
+        model_config = NOVAConfig(
+            vocab_size=tokenizer.vocab_size,
+            block_size=BLOCK_SIZE,
+            embedding_dim=16,
+            num_heads=4,
+            num_layers=2,
+            dropout=0.0,
+        )
+
+        model = NOVALM(model_config)
+
+        optimizer = torch.optim.AdamW(
+            model.parameters(),
+            lr=training_config.learning_rate,
+        )
+
+    train_dataset, val_dataset = build_datasets(
+        text=text,
+        tokenizer=tokenizer,
+        model_config=model_config,
     )
 
     trainer = Trainer(
@@ -128,9 +159,16 @@ def main() -> None:
     print(f"Validation samples: {len(val_dataset)}")
     print(f"Max steps: {training_config.max_steps}")
     print(f"Batch size: {training_config.batch_size}")
+    print(f"Checkpoint interval: {training_config.checkpoint_interval}")
+
+    if start_step > 0:
+        print(f"Starting from step: {start_step}")
+
     print()
 
-    trainer.train()
+    trainer.train(
+        start_step=start_step,
+    )
 
     print()
     print("Training complete.")
