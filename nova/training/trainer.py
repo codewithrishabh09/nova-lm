@@ -19,6 +19,7 @@ class TrainingConfig:
     log_interval: int = 25
     gradient_clip: float = 1.0
     eval_batches: int = 4
+    checkpoint_interval: int = 100
 
     def __post_init__(self) -> None:
         if self.max_steps <= 0:
@@ -38,6 +39,9 @@ class TrainingConfig:
 
         if self.eval_batches <= 0:
             raise ValueError("eval_batches must be positive")
+
+        if self.checkpoint_interval <= 0:
+            raise ValueError("checkpoint_interval must be positive")
 
 
 class Trainer:
@@ -108,9 +112,6 @@ class Trainer:
     ) -> float:
         """
         Estimate loss using multiple random batches.
-
-        Averaging several batches gives us a more stable
-        estimate than evaluating a single random batch.
         """
         losses: list[float] = []
 
@@ -157,8 +158,26 @@ class Trainer:
             tokenizer=self.tokenizer,
         )
 
-    def train(self) -> None:
-        for step in range(1, self.config.max_steps + 1):
+    def train(self, start_step: int = 0) -> None:
+        """
+        Train NOVA-LM from a specified starting step.
+
+        `start_step` allows training to resume from a checkpoint.
+        """
+        if start_step < 0:
+            raise ValueError("start_step must not be negative")
+
+        if start_step >= self.config.max_steps:
+            print(
+                f"Training already reached step {start_step}. "
+                f"Maximum configured step is {self.config.max_steps}."
+            )
+            return
+
+        for step in range(
+            start_step + 1,
+            self.config.max_steps + 1,
+        ):
             loss = self.train_step()
 
             if step % self.config.log_interval == 0:
@@ -169,6 +188,18 @@ class Trainer:
                     f"train loss {train_loss:.4f} | "
                     f"val loss {val_loss:.4f}"
                 )
+
+                if step % self.config.checkpoint_interval == 0:
+                    self.save(
+                        step=step,
+                        train_loss=train_loss,
+                        val_loss=val_loss,
+                    )
+
+                    print(
+                        f"Checkpoint saved at step {step}: "
+                        f"{self.checkpoint_path}"
+                    )
 
         train_loss, val_loss = self.evaluate()
 
