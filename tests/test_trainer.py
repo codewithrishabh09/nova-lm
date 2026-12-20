@@ -93,7 +93,6 @@ def test_get_batch() -> None:
 
     inputs, targets = trainer.get_batch(
         trainer.train_dataset,
-        2,
     )
 
     assert inputs.shape == (2, 8)
