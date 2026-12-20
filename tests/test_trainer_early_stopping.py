@@ -89,7 +89,7 @@ def test_best_checkpoint_updates_after_improvement(
 ) -> None:
     trainer = create_trainer(
         tmp_path,
-        patience=3,
+        patience=6,
     )
 
     validation_losses = iter(
@@ -98,6 +98,12 @@ def test_best_checkpoint_updates_after_improvement(
             0.9,
             0.95,
             0.8,
+            0.85,
+            0.82,
+            0.83,
+            0.84,
+            0.86,
+            0.7,
         ]
     )
 
@@ -116,7 +122,7 @@ def test_best_checkpoint_updates_after_improvement(
     completed_step = trainer.train()
 
     assert completed_step == 10
-    assert trainer.early_stopping.best_val_loss == 0.8
+    assert trainer.early_stopping.best_val_loss == 0.7
 
     best_saves = [
         item
