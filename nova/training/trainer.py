@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import torch
 from torch import nn
@@ -9,6 +10,7 @@ from nova.data.language_dataset import LanguageModelDataset
 from nova.training.checkpoint import save_checkpoint
 from nova.training.early_stopping import EarlyStopping
 from nova.training.evaluate import average_loss, estimate_loss
+from nova.training.scheduler import LearningRateScheduler
 from nova.tokenizer.character import CharacterTokenizer
 
 
@@ -22,32 +24,68 @@ class TrainingConfig:
     eval_batches: int = 4
     checkpoint_interval: int = 100
     early_stopping_patience: int = 0
+    scheduler_warmup_steps: int = 10
+    min_learning_rate: float = 3e-4
 
     def __post_init__(self) -> None:
         if self.max_steps <= 0:
-            raise ValueError("max_steps must be > 0")
+            raise ValueError(
+                "max_steps must be > 0"
+            )
 
         if self.batch_size <= 0:
-            raise ValueError("batch_size must be > 0")
+            raise ValueError(
+                "batch_size must be > 0"
+            )
 
         if self.learning_rate <= 0:
-            raise ValueError("learning_rate must be > 0")
+            raise ValueError(
+                "learning_rate must be > 0"
+            )
 
         if self.log_interval <= 0:
-            raise ValueError("log_interval must be > 0")
+            raise ValueError(
+                "log_interval must be > 0"
+            )
 
         if self.gradient_clip <= 0:
-            raise ValueError("gradient_clip must be > 0")
+            raise ValueError(
+                "gradient_clip must be > 0"
+            )
 
         if self.eval_batches <= 0:
-            raise ValueError("eval_batches must be > 0")
+            raise ValueError(
+                "eval_batches must be > 0"
+            )
 
         if self.checkpoint_interval <= 0:
-            raise ValueError("checkpoint_interval must be > 0")
+            raise ValueError(
+                "checkpoint_interval must be > 0"
+            )
 
         if self.early_stopping_patience < 0:
             raise ValueError(
                 "early_stopping_patience must be >= 0"
+            )
+
+        if self.scheduler_warmup_steps < 0:
+            raise ValueError(
+                "scheduler_warmup_steps must be >= 0"
+            )
+
+        if self.scheduler_warmup_steps > self.max_steps:
+            raise ValueError(
+                "scheduler_warmup_steps must be <= max_steps"
+            )
+
+        if self.min_learning_rate < 0:
+            raise ValueError(
+                "min_learning_rate must be >= 0"
+            )
+
+        if self.min_learning_rate > self.learning_rate:
+            raise ValueError(
+                "min_learning_rate must be <= learning_rate"
             )
 
 
@@ -70,7 +108,9 @@ class Trainer:
         self.tokenizer = tokenizer
         self.config = config
 
-        self.checkpoint_path = Path(checkpoint_path)
+        self.checkpoint_path = Path(
+            checkpoint_path
+        )
 
         if best_checkpoint_path is None:
             self.best_checkpoint_path = (
@@ -88,11 +128,18 @@ class Trainer:
             patience=config.early_stopping_patience
         )
 
+        self.scheduler = LearningRateScheduler(
+            optimizer=self.optimizer,
+            max_steps=config.max_steps,
+            warmup_steps=config.scheduler_warmup_steps,
+            min_learning_rate=config.min_learning_rate,
+        )
+
     def get_batch(
         self,
         dataset: LanguageModelDataset,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Sample one random batch from a dataset."""
+        """Sample one random batch."""
 
         return sample_batch(
             tokens=dataset.tokens,
@@ -105,14 +152,24 @@ class Trainer:
 
         self.model.train()
 
-        inputs, targets = self.get_batch(self.train_dataset)
+        inputs, targets = self.get_batch(
+            self.train_dataset
+        )
 
-        _, loss = self.model(inputs, targets)
+        _, loss = self.model(
+            inputs,
+            targets,
+        )
 
         if loss is None:
-            raise RuntimeError("Model did not return a loss")
+            raise RuntimeError(
+                "Model did not return a loss"
+            )
 
-        self.optimizer.zero_grad(set_to_none=True)
+        self.optimizer.zero_grad(
+            set_to_none=True
+        )
+
         loss.backward()
 
         torch.nn.utils.clip_grad_norm_(
@@ -128,12 +185,16 @@ class Trainer:
         self,
         dataset: LanguageModelDataset,
     ) -> float:
-        """Estimate loss over multiple random batches."""
+        """Estimate loss over random batches."""
 
         losses: list[float] = []
 
-        for _ in range(self.config.eval_batches):
-            inputs, targets = self.get_batch(dataset)
+        for _ in range(
+            self.config.eval_batches
+        ):
+            inputs, targets = self.get_batch(
+                dataset
+            )
 
             loss = estimate_loss(
                 self.model,
@@ -146,7 +207,7 @@ class Trainer:
         return average_loss(losses)
 
     def evaluate(self) -> tuple[float, float]:
-        """Evaluate training and validation datasets."""
+        """Evaluate train and validation datasets."""
 
         train_loss = self.evaluate_dataset(
             self.train_dataset
@@ -165,19 +226,25 @@ class Trainer:
         train_loss: float | None = None,
         val_loss: float | None = None,
     ) -> None:
-        """Save the current training state."""
+        """Save current training state."""
 
         if path is None:
             path = self.checkpoint_path
 
         if step is None:
-            raise ValueError("step must be provided")
+            raise ValueError(
+                "step must be provided"
+            )
 
         if train_loss is None:
-            raise ValueError("train_loss must be provided")
+            raise ValueError(
+                "train_loss must be provided"
+            )
 
         if val_loss is None:
-            raise ValueError("val_loss must be provided")
+            raise ValueError(
+                "val_loss must be provided"
+            )
 
         save_checkpoint(
             path=path,
@@ -187,8 +254,15 @@ class Trainer:
             train_loss=train_loss,
             val_loss=val_loss,
             tokenizer=self.tokenizer,
-            best_val_loss=self.early_stopping.best_val_loss,
-            bad_evaluations=self.early_stopping.bad_evaluations,
+            best_val_loss=(
+                self.early_stopping.best_val_loss
+            ),
+            bad_evaluations=(
+                self.early_stopping.bad_evaluations
+            ),
+            scheduler_state_dict=(
+                self.scheduler.state_dict()
+            ),
         )
 
     def _process_evaluation(
@@ -197,9 +271,11 @@ class Trainer:
         train_loss: float,
         val_loss: float,
     ) -> bool:
-        """Process validation loss and save a new best checkpoint."""
+        """Process validation loss and save best model."""
 
-        improved = self.early_stopping.update(val_loss)
+        improved = self.early_stopping.update(
+            val_loss
+        )
 
         if improved:
             self.save(
@@ -221,11 +297,14 @@ class Trainer:
         start_step: int = 0,
         best_val_loss: float | None = None,
         bad_evaluations: int = 0,
+        scheduler_state_dict: dict[str, Any] | None = None,
     ) -> int:
-        """Train the model and return the final completed step."""
+        """Train and return the final completed step."""
 
         if start_step < 0:
-            raise ValueError("start_step must be >= 0")
+            raise ValueError(
+                "start_step must be >= 0"
+            )
 
         if start_step >= self.config.max_steps:
             print(
@@ -240,6 +319,13 @@ class Trainer:
             bad_evaluations=bad_evaluations,
         )
 
+        if scheduler_state_dict is not None:
+            self.scheduler.load_state_dict(
+                scheduler_state_dict
+            )
+        else:
+            self.scheduler.step(start_step)
+
         completed_step = start_step
         last_evaluated_step: int | None = None
         last_train_loss: float | None = None
@@ -249,14 +335,21 @@ class Trainer:
             start_step + 1,
             self.config.max_steps + 1,
         ):
+            self.scheduler.step(step - 1)
+
             train_loss = self.train_step()
+
+            self.scheduler.step(step)
+
             completed_step = step
 
             if (
                 step % self.config.log_interval == 0
                 or step == self.config.max_steps
             ):
-                train_eval_loss, val_loss = self.evaluate()
+                train_eval_loss, val_loss = (
+                    self.evaluate()
+                )
 
                 last_train_loss = train_eval_loss
                 last_val_loss = val_loss
@@ -268,13 +361,22 @@ class Trainer:
                     val_loss=val_loss,
                 )
 
+                current_lr = (
+                    self.scheduler.get_last_lr()[0]
+                )
+
                 print(
                     f"step={step} "
                     f"train_loss={train_eval_loss:.4f} "
-                    f"val_loss={val_loss:.4f}"
+                    f"val_loss={val_loss:.4f} "
+                    f"lr={current_lr:.6f}"
                 )
 
-                if step % self.config.checkpoint_interval == 0:
+                if (
+                    step
+                    % self.config.checkpoint_interval
+                    == 0
+                ):
                     self.save(
                         path=self.checkpoint_path,
                         step=step,
@@ -296,7 +398,9 @@ class Trainer:
             or last_train_loss is None
             or last_val_loss is None
         ):
-            last_train_loss, last_val_loss = self.evaluate()
+            last_train_loss, last_val_loss = (
+                self.evaluate()
+            )
 
             last_evaluated_step = completed_step
 
@@ -314,9 +418,12 @@ class Trainer:
         )
 
         print(
-            f"Training finished at step {completed_step}. "
+            f"Training finished at step "
+            f"{completed_step}. "
             f"Best val_loss="
-            f"{self.early_stopping.best_val_loss:.4f}"
+            f"{self.early_stopping.best_val_loss:.4f}. "
+            f"Final lr="
+            f"{self.scheduler.get_last_lr()[0]:.6f}"
         )
 
         return completed_step
