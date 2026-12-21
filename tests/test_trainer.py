@@ -47,6 +47,7 @@ def create_training_components():
         learning_rate=3e-3,
         log_interval=1,
         gradient_clip=1.0,
+        scheduler_warmup_steps=1,
     )
 
     trainer = Trainer(
