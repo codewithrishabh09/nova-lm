@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import torch
+
 from nova.training.trainer import Trainer, TrainingConfig
 
 
@@ -18,9 +20,15 @@ def create_trainer(
         early_stopping_patience=patience,
     )
 
+    parameter = torch.nn.Parameter(torch.tensor(1.0))
+    optimizer = torch.optim.AdamW(
+        [parameter],
+        lr=config.learning_rate,
+    )
+
     return Trainer(
         model=None,
-        optimizer=None,
+        optimizer=optimizer,
         train_dataset=None,
         val_dataset=None,
         tokenizer=None,
