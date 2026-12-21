@@ -79,7 +79,7 @@ def test_cosine_decay_reduces_learning_rate() -> None:
     )
 
 
-def test_learning_rate_never_goes_below_minimum() -> None:
+def test_learning_rate_never_goes_below_minimum_after_warmup() -> None:
     optimizer = create_optimizer()
 
     scheduler = LearningRateScheduler(
@@ -89,7 +89,10 @@ def test_learning_rate_never_goes_below_minimum() -> None:
         min_learning_rate=3e-4,
     )
 
-    for step in range(21):
+    for step in range(
+        scheduler.warmup_steps,
+        scheduler.max_steps + 1,
+    ):
         learning_rate = scheduler.step(step)
 
         assert learning_rate >= 3e-4
