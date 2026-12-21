@@ -18,11 +18,15 @@ def save_checkpoint(
     tokenizer: CharacterTokenizer,
     best_val_loss: float | None = None,
     bad_evaluations: int = 0,
+    scheduler_state_dict: dict[str, Any] | None = None,
 ) -> None:
-    """Save model, optimizer, tokenizer, and training state."""
+    """Save complete NOVA-LM training state."""
 
     checkpoint_path = Path(path)
-    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
     if best_val_loss is None:
         best_val_loss = val_loss
@@ -35,6 +39,7 @@ def save_checkpoint(
         "bad_evaluations": bad_evaluations,
         "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(),
+        "scheduler_state_dict": scheduler_state_dict,
         "config": {
             "vocab_size": model.config.vocab_size,
             "block_size": model.config.block_size,
@@ -51,7 +56,12 @@ def save_checkpoint(
 
 def load_checkpoint(
     path: str | Path,
-) -> tuple[NOVALM, torch.optim.Optimizer, dict[str, Any], CharacterTokenizer]:
+) -> tuple[
+    NOVALM,
+    torch.optim.Optimizer,
+    dict[str, Any],
+    CharacterTokenizer,
+]:
     """Load a NOVA-LM checkpoint."""
 
     checkpoint_path = Path(path)
@@ -78,10 +88,17 @@ def load_checkpoint(
     )
 
     model = NOVALM(config)
-    model.load_state_dict(checkpoint["model_state_dict"])
+    model.load_state_dict(
+        checkpoint["model_state_dict"]
+    )
 
-    optimizer = torch.optim.AdamW(model.parameters())
-    optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+    optimizer = torch.optim.AdamW(
+        model.parameters()
+    )
+
+    optimizer.load_state_dict(
+        checkpoint["optimizer_state_dict"]
+    )
 
     metadata = {
         "step": checkpoint["step"],
@@ -95,10 +112,18 @@ def load_checkpoint(
             "bad_evaluations",
             0,
         ),
+        "scheduler_state_dict": checkpoint.get(
+            "scheduler_state_dict"
+        ),
     }
 
     tokenizer = CharacterTokenizer.from_dict(
         checkpoint["tokenizer"]
     )
 
-    return model, optimizer, metadata, tokenizer
+    return (
+        model,
+        optimizer,
+        metadata,
+        tokenizer,
+    )
