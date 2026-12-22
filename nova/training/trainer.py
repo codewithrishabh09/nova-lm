@@ -10,6 +10,7 @@ from nova.data.language_dataset import LanguageModelDataset
 from nova.training.checkpoint import save_checkpoint
 from nova.training.early_stopping import EarlyStopping
 from nova.training.evaluate import average_loss, estimate_loss
+from nova.training.metrics import TrainingHistory
 from nova.training.scheduler import LearningRateScheduler
 from nova.tokenizer.character import CharacterTokenizer
 
@@ -100,6 +101,8 @@ class Trainer:
         config: TrainingConfig,
         checkpoint_path: str | Path,
         best_checkpoint_path: str | Path | None = None,
+        history_path: str | Path | None = None,
+        load_history: bool = False,
     ) -> None:
         self.model = model
         self.optimizer = optimizer
@@ -123,6 +126,22 @@ class Trainer:
             self.best_checkpoint_path = Path(
                 best_checkpoint_path
             )
+
+        self.history_path = (
+            None
+            if history_path is None
+            else Path(history_path)
+        )
+
+        if (
+            load_history
+            and self.history_path is not None
+        ):
+            self.history = TrainingHistory.load(
+                self.history_path
+            )
+        else:
+            self.history = TrainingHistory()
 
         self.early_stopping = EarlyStopping(
             patience=config.early_stopping_patience
@@ -265,6 +284,30 @@ class Trainer:
             ),
         )
 
+    def _record_metrics(
+        self,
+        step: int,
+        train_loss: float,
+        val_loss: float,
+    ) -> None:
+        """Record and persist metrics for one evaluation."""
+
+        current_lr = (
+            self.scheduler.get_last_lr()[0]
+        )
+
+        self.history.add(
+            step=step,
+            train_loss=train_loss,
+            val_loss=val_loss,
+            learning_rate=current_lr,
+        )
+
+        if self.history_path is not None:
+            self.history.save(
+                self.history_path
+            )
+
     def _process_evaluation(
         self,
         step: int,
@@ -272,6 +315,12 @@ class Trainer:
         val_loss: float,
     ) -> bool:
         """Process validation loss and save best model."""
+
+        self._record_metrics(
+            step=step,
+            train_loss=train_loss,
+            val_loss=val_loss,
+        )
 
         improved = self.early_stopping.update(
             val_loss
@@ -292,6 +341,52 @@ class Trainer:
 
         return improved
 
+    def _print_training_summary(self) -> None:
+        """Print the final metrics summary."""
+
+        summary = self.history.summary()
+
+        print()
+        print("Training summary")
+        print(
+            f"evaluations="
+            f"{summary['total_evaluations']}"
+        )
+
+        if summary["best_val_loss"] is not None:
+            print(
+                f"best_val_loss="
+                f"{summary['best_val_loss']:.4f}"
+            )
+            print(
+                f"best_step="
+                f"{summary['best_step']}"
+            )
+
+        if summary["latest_step"] is not None:
+            print(
+                f"latest_step="
+                f"{summary['latest_step']}"
+            )
+            print(
+                f"latest_train_loss="
+                f"{summary['latest_train_loss']:.4f}"
+            )
+            print(
+                f"latest_val_loss="
+                f"{summary['latest_val_loss']:.4f}"
+            )
+            print(
+                f"latest_learning_rate="
+                f"{summary['latest_learning_rate']:.6f}"
+            )
+
+        if self.history_path is not None:
+            print(
+                f"history="
+                f"{self.history_path}"
+            )
+
     def train(
         self,
         start_step: int = 0,
@@ -311,6 +406,9 @@ class Trainer:
                 "Training already reached max_steps; "
                 "nothing to do."
             )
+
+            self._print_training_summary()
+
             return start_step
 
         self.early_stopping = EarlyStopping(
@@ -417,13 +515,6 @@ class Trainer:
             val_loss=last_val_loss,
         )
 
-        print(
-            f"Training finished at step "
-            f"{completed_step}. "
-            f"Best val_loss="
-            f"{self.early_stopping.best_val_loss:.4f}. "
-            f"Final lr="
-            f"{self.scheduler.get_last_lr()[0]:.6f}"
-        )
+        self._print_training_summary()
 
         return completed_step
