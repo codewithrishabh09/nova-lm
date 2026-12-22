@@ -286,12 +286,15 @@ class TrainingHistory:
                 f"{history_path}"
             ) from exc
 
-        records_data = data.get("records")
+        records_data = (
+            data.get("records")
+            if isinstance(data, dict)
+            else None
+        )
 
         if not isinstance(records_data, list):
             raise ValueError(
-                "training history must contain "
-                "a 'records' list"
+                "training history must contain a records list"
             )
 
         records = []
