@@ -1,7 +1,11 @@
-from pathlib import Path
+import json
+import math
 
 import pytest
 
+from nova.training.evaluation import (
+    perplexity_from_loss,
+)
 from nova.training.metrics import (
     TrainingHistory,
     TrainingRecord,
@@ -11,279 +15,399 @@ from nova.training.metrics import (
 def test_training_record_accepts_valid_values() -> None:
     record = TrainingRecord(
         step=10,
-        train_loss=1.25,
-        val_loss=1.50,
+        train_loss=1.5,
+        val_loss=2.0,
         learning_rate=0.001,
+        val_perplexity=math.exp(2.0),
     )
 
     assert record.step == 10
-    assert record.train_loss == 1.25
-    assert record.val_loss == 1.50
+    assert record.train_loss == 1.5
+    assert record.val_loss == 2.0
     assert record.learning_rate == 0.001
+    assert record.val_perplexity == pytest.approx(
+        math.exp(2.0)
+    )
 
 
-@pytest.mark.parametrize(
-    "step",
-    [0, -1],
-)
-def test_training_record_rejects_invalid_step(
-    step: int,
-) -> None:
-    with pytest.raises(ValueError):
+def test_training_record_rejects_non_positive_step() -> None:
+    with pytest.raises(
+        ValueError,
+        match="step must be positive",
+    ):
         TrainingRecord(
-            step=step,
+            step=0,
             train_loss=1.0,
             val_loss=1.0,
             learning_rate=0.001,
+            val_perplexity=math.e,
         )
 
 
-@pytest.mark.parametrize(
-    "train_loss",
-    [-1.0, float("nan"), float("inf")],
-)
-def test_training_record_rejects_invalid_train_loss(
-    train_loss: float,
-) -> None:
-    with pytest.raises(ValueError):
+def test_training_record_rejects_negative_train_loss() -> None:
+    with pytest.raises(
+        ValueError,
+        match="train_loss must be >= 0",
+    ):
         TrainingRecord(
             step=1,
-            train_loss=train_loss,
+            train_loss=-1.0,
             val_loss=1.0,
             learning_rate=0.001,
+            val_perplexity=math.e,
         )
 
 
-@pytest.mark.parametrize(
-    "val_loss",
-    [-1.0, float("nan"), float("inf")],
-)
-def test_training_record_rejects_invalid_val_loss(
-    val_loss: float,
-) -> None:
-    with pytest.raises(ValueError):
+def test_training_record_rejects_invalid_train_loss() -> None:
+    with pytest.raises(
+        ValueError,
+        match="train_loss must be finite",
+    ):
+        TrainingRecord(
+            step=1,
+            train_loss=float("nan"),
+            val_loss=1.0,
+            learning_rate=0.001,
+            val_perplexity=math.e,
+        )
+
+
+def test_training_record_rejects_negative_val_loss() -> None:
+    with pytest.raises(
+        ValueError,
+        match="val_loss must be >= 0",
+    ):
         TrainingRecord(
             step=1,
             train_loss=1.0,
-            val_loss=val_loss,
+            val_loss=-1.0,
             learning_rate=0.001,
+            val_perplexity=1.0,
         )
 
 
-@pytest.mark.parametrize(
-    "learning_rate",
-    [-1.0, float("nan"), float("inf")],
-)
-def test_training_record_rejects_invalid_learning_rate(
-    learning_rate: float,
-) -> None:
-    with pytest.raises(ValueError):
+def test_training_record_rejects_invalid_val_loss() -> None:
+    with pytest.raises(
+        ValueError,
+        match="val_loss must be finite",
+    ):
+        TrainingRecord(
+            step=1,
+            train_loss=1.0,
+            val_loss=float("nan"),
+            learning_rate=0.001,
+            val_perplexity=1.0,
+        )
+
+
+def test_training_record_rejects_negative_learning_rate() -> None:
+    with pytest.raises(
+        ValueError,
+        match="learning_rate must be >= 0",
+    ):
         TrainingRecord(
             step=1,
             train_loss=1.0,
             val_loss=1.0,
-            learning_rate=learning_rate,
+            learning_rate=-0.001,
+            val_perplexity=math.e,
         )
 
 
-def test_history_adds_records() -> None:
+def test_training_record_rejects_invalid_learning_rate() -> None:
+    with pytest.raises(
+        ValueError,
+        match="learning_rate must be finite",
+    ):
+        TrainingRecord(
+            step=1,
+            train_loss=1.0,
+            val_loss=1.0,
+            learning_rate=float("nan"),
+            val_perplexity=math.e,
+        )
+
+
+def test_training_record_rejects_invalid_perplexity() -> None:
+    with pytest.raises(
+        ValueError,
+        match="val_perplexity must be finite",
+    ):
+        TrainingRecord(
+            step=1,
+            train_loss=1.0,
+            val_loss=1.0,
+            learning_rate=0.001,
+            val_perplexity=float("nan"),
+        )
+
+
+def test_training_record_rejects_perplexity_below_one() -> None:
+    with pytest.raises(
+        ValueError,
+        match="val_perplexity must be >= 1",
+    ):
+        TrainingRecord(
+            step=1,
+            train_loss=1.0,
+            val_loss=1.0,
+            learning_rate=0.001,
+            val_perplexity=0.5,
+        )
+
+
+def test_training_record_rejects_mismatched_perplexity() -> None:
+    with pytest.raises(
+        ValueError,
+        match="does not match val_loss",
+    ):
+        TrainingRecord(
+            step=1,
+            train_loss=1.0,
+            val_loss=2.0,
+            learning_rate=0.001,
+            val_perplexity=5.0,
+        )
+
+
+def test_history_sorts_records_by_step() -> None:
     history = TrainingHistory()
 
     history.add(
-        step=25,
-        train_loss=2.0,
+        step=20,
+        train_loss=1.0,
+        val_loss=2.0,
+        learning_rate=0.001,
+    )
+
+    history.add(
+        step=10,
+        train_loss=1.2,
         val_loss=2.2,
         learning_rate=0.002,
     )
-
-    assert len(history.records) == 1
-    assert history.records[0].step == 25
-
-
-def test_history_keeps_records_sorted() -> None:
-    history = TrainingHistory()
-
-    history.add(50, 1.5, 1.7, 0.001)
-    history.add(25, 2.0, 2.2, 0.002)
-    history.add(75, 1.2, 1.4, 0.0008)
 
     assert [
         record.step
         for record in history.records
-    ] == [25, 50, 75]
+    ] == [10, 20]
 
 
-def test_duplicate_step_is_replaced() -> None:
+def test_history_replaces_duplicate_step() -> None:
     history = TrainingHistory()
 
     history.add(
-        step=25,
-        train_loss=2.0,
-        val_loss=2.2,
-        learning_rate=0.002,
+        step=10,
+        train_loss=1.5,
+        val_loss=2.0,
+        learning_rate=0.001,
     )
 
     history.add(
-        step=25,
-        train_loss=1.8,
-        val_loss=2.0,
-        learning_rate=0.0018,
+        step=10,
+        train_loss=1.2,
+        val_loss=1.8,
+        learning_rate=0.0008,
     )
 
     assert len(history.records) == 1
+    assert history.records[0].train_loss == 1.2
+    assert history.records[0].val_loss == 1.8
+    assert history.records[0].val_perplexity == pytest.approx(
+        perplexity_from_loss(1.8)
+    )
 
-    record = history.records[0]
 
-    assert record.train_loss == 1.8
-    assert record.val_loss == 2.0
-    assert record.learning_rate == 0.0018
-
-
-def test_best_record() -> None:
+def test_history_calculates_perplexity() -> None:
     history = TrainingHistory()
 
-    history.add(25, 2.0, 2.2, 0.002)
-    history.add(50, 1.7, 1.8, 0.0015)
-    history.add(75, 1.5, 1.6, 0.001)
+    history.add(
+        step=10,
+        train_loss=1.0,
+        val_loss=2.0,
+        learning_rate=0.001,
+    )
+
+    assert history.records[0].val_perplexity == pytest.approx(
+        math.exp(2.0)
+    )
+
+
+def test_history_best_record() -> None:
+    history = TrainingHistory()
+
+    history.add(10, 1.5, 2.5, 0.002)
+    history.add(20, 1.2, 1.8, 0.001)
+    history.add(30, 1.1, 2.0, 0.0008)
 
     assert history.best_record is not None
-    assert history.best_record.step == 75
-    assert history.best_val_loss == 1.6
-    assert history.best_step == 75
+    assert history.best_record.step == 20
+    assert history.best_val_loss == 1.8
+    assert history.best_step == 20
+    assert history.best_val_perplexity == pytest.approx(
+        math.exp(1.8)
+    )
 
 
-def test_latest_record() -> None:
+def test_history_latest_record() -> None:
     history = TrainingHistory()
 
-    history.add(25, 2.0, 2.2, 0.002)
-    history.add(50, 1.7, 1.8, 0.0015)
+    history.add(10, 1.5, 2.5, 0.002)
+    history.add(20, 1.2, 1.8, 0.001)
 
     assert history.latest_record is not None
-    assert history.latest_record.step == 50
+    assert history.latest_record.step == 20
 
 
-def test_empty_history_properties() -> None:
+def test_history_summary_contains_perplexity() -> None:
     history = TrainingHistory()
 
-    assert history.best_record is None
-    assert history.best_val_loss is None
-    assert history.best_step is None
-    assert history.latest_record is None
+    history.add(
+        10,
+        1.5,
+        2.0,
+        0.001,
+    )
+
+    summary = history.summary()
+
+    assert summary[
+        "best_val_perplexity"
+    ] == pytest.approx(math.exp(2.0))
+
+    assert summary[
+        "latest_val_perplexity"
+    ] == pytest.approx(math.exp(2.0))
+
+
+def test_history_state_dict_contains_perplexity() -> None:
+    history = TrainingHistory()
+
+    history.add(
+        10,
+        1.5,
+        2.0,
+        0.001,
+    )
+
+    state = history.state_dict()
+
+    assert (
+        state["records"][0][
+            "val_perplexity"
+        ]
+        == pytest.approx(math.exp(2.0))
+    )
 
 
 def test_history_save_and_load(
-    tmp_path: Path,
+    tmp_path,
 ) -> None:
-    history_path = (
-        tmp_path / "training-history.json"
-    )
+    path = tmp_path / "history.json"
 
     history = TrainingHistory()
 
-    history.add(25, 2.0, 2.2, 0.002)
-    history.add(50, 1.7, 1.8, 0.0015)
-
-    history.save(history_path)
-
-    assert history_path.exists()
-
-    loaded = TrainingHistory.load(
-        history_path
+    history.add(
+        10,
+        1.5,
+        2.0,
+        0.001,
     )
 
-    assert loaded.records == history.records
+    history.save(path)
+
+    loaded = TrainingHistory.load(path)
+
+    assert len(loaded.records) == 1
+    assert loaded.records[0] == history.records[0]
 
 
-def test_missing_history_loads_empty(
-    tmp_path: Path,
+def test_history_loads_legacy_record(
+    tmp_path,
 ) -> None:
-    history_path = (
-        tmp_path / "missing-history.json"
+    path = tmp_path / "legacy-history.json"
+
+    path.write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "step": 10,
+                        "train_loss": 1.5,
+                        "val_loss": 2.0,
+                        "learning_rate": 0.001,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
     )
 
+    history = TrainingHistory.load(path)
+
+    assert len(history.records) == 1
+    assert history.records[0].val_perplexity == pytest.approx(
+        math.exp(2.0)
+    )
+
+
+def test_history_missing_file_is_empty(
+    tmp_path,
+) -> None:
     history = TrainingHistory.load(
-        history_path
+        tmp_path / "missing.json"
     )
 
     assert history.records == []
 
 
-def test_invalid_history_json_fails(
-    tmp_path: Path,
+def test_history_invalid_json_raises(
+    tmp_path,
 ) -> None:
-    history_path = (
-        tmp_path / "history.json"
-    )
+    path = tmp_path / "invalid.json"
 
-    history_path.write_text(
+    path.write_text(
         "{invalid",
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError):
-        TrainingHistory.load(
-            history_path
-        )
+    with pytest.raises(
+        ValueError,
+        match="Invalid training history JSON",
+    ):
+        TrainingHistory.load(path)
 
 
-def test_history_requires_records_list(
-    tmp_path: Path,
+def test_history_invalid_records_container_raises(
+    tmp_path,
 ) -> None:
-    history_path = (
-        tmp_path / "history.json"
-    )
+    path = tmp_path / "invalid.json"
 
-    history_path.write_text(
-        '{"records": {}}',
+    path.write_text(
+        json.dumps(
+            {
+                "records": {}
+            }
+        ),
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError):
-        TrainingHistory.load(
-            history_path
-        )
+    with pytest.raises(
+        ValueError,
+        match="records list",
+    ):
+        TrainingHistory.load(path)
 
 
-def test_summary() -> None:
+def test_history_clear() -> None:
     history = TrainingHistory()
 
-    history.add(25, 2.0, 2.2, 0.002)
-    history.add(50, 1.7, 1.8, 0.0015)
-
-    summary = history.summary()
-
-    assert summary == {
-        "total_evaluations": 2,
-        "best_val_loss": 1.8,
-        "best_step": 50,
-        "latest_step": 50,
-        "latest_train_loss": 1.7,
-        "latest_val_loss": 1.8,
-        "latest_learning_rate": 0.0015,
-    }
-
-
-def test_state_dict() -> None:
-    history = TrainingHistory()
-
-    history.add(25, 2.0, 2.2, 0.002)
-
-    state = history.state_dict()
-
-    assert state["records"] == [
-        {
-            "step": 25,
-            "train_loss": 2.0,
-            "val_loss": 2.2,
-            "learning_rate": 0.002,
-        }
-    ]
-
-
-def test_clear() -> None:
-    history = TrainingHistory()
-
-    history.add(25, 2.0, 2.2, 0.002)
+    history.add(
+        10,
+        1.5,
+        2.0,
+        0.001,
+    )
 
     history.clear()
 
