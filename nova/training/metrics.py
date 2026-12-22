@@ -4,6 +4,10 @@ import math
 from pathlib import Path
 from typing import Any
 
+from nova.training.evaluation import (
+    perplexity_from_loss,
+)
+
 
 @dataclass(frozen=True)
 class TrainingRecord:
@@ -13,28 +17,68 @@ class TrainingRecord:
     train_loss: float
     val_loss: float
     learning_rate: float
+    val_perplexity: float
 
     def __post_init__(self) -> None:
         if self.step <= 0:
-            raise ValueError("step must be positive")
+            raise ValueError(
+                "step must be positive"
+            )
 
         if not math.isfinite(self.train_loss):
-            raise ValueError("train_loss must be finite")
+            raise ValueError(
+                "train_loss must be finite"
+            )
 
         if self.train_loss < 0:
-            raise ValueError("train_loss must be >= 0")
+            raise ValueError(
+                "train_loss must be >= 0"
+            )
 
         if not math.isfinite(self.val_loss):
-            raise ValueError("val_loss must be finite")
+            raise ValueError(
+                "val_loss must be finite"
+            )
 
         if self.val_loss < 0:
-            raise ValueError("val_loss must be >= 0")
+            raise ValueError(
+                "val_loss must be >= 0"
+            )
 
         if not math.isfinite(self.learning_rate):
-            raise ValueError("learning_rate must be finite")
+            raise ValueError(
+                "learning_rate must be finite"
+            )
 
         if self.learning_rate < 0:
-            raise ValueError("learning_rate must be >= 0")
+            raise ValueError(
+                "learning_rate must be >= 0"
+            )
+
+        if not math.isfinite(self.val_perplexity):
+            raise ValueError(
+                "val_perplexity must be finite"
+            )
+
+        if self.val_perplexity < 1.0:
+            raise ValueError(
+                "val_perplexity must be >= 1"
+            )
+
+        expected_perplexity = perplexity_from_loss(
+            self.val_loss
+        )
+
+        if not math.isclose(
+            self.val_perplexity,
+            expected_perplexity,
+            rel_tol=1e-9,
+            abs_tol=1e-12,
+        ):
+            raise ValueError(
+                "val_perplexity does not match "
+                "val_loss"
+            )
 
 
 class TrainingHistory:
@@ -46,7 +90,9 @@ class TrainingHistory:
     ) -> None:
         self.records = list(records or [])
         self._validate_records()
-        self.records.sort(key=lambda record: record.step)
+        self.records.sort(
+            key=lambda record: record.step
+        )
 
     def _validate_records(self) -> None:
         seen_steps: set[int] = set()
@@ -54,7 +100,8 @@ class TrainingHistory:
         for record in self.records:
             if record.step in seen_steps:
                 raise ValueError(
-                    f"duplicate training step: {record.step}"
+                    f"duplicate training step: "
+                    f"{record.step}"
                 )
 
             seen_steps.add(record.step)
@@ -71,9 +118,14 @@ class TrainingHistory:
             train_loss=train_loss,
             val_loss=val_loss,
             learning_rate=learning_rate,
+            val_perplexity=perplexity_from_loss(
+                val_loss
+            ),
         )
 
-        for index, existing in enumerate(self.records):
+        for index, existing in enumerate(
+            self.records
+        ):
             if existing.step == step:
                 self.records[index] = record
                 self.records.sort(
@@ -87,7 +139,9 @@ class TrainingHistory:
         )
 
     @property
-    def best_record(self) -> TrainingRecord | None:
+    def best_record(
+        self,
+    ) -> TrainingRecord | None:
         if not self.records:
             return None
 
@@ -97,7 +151,9 @@ class TrainingHistory:
         )
 
     @property
-    def best_val_loss(self) -> float | None:
+    def best_val_loss(
+        self,
+    ) -> float | None:
         record = self.best_record
 
         if record is None:
@@ -115,7 +171,20 @@ class TrainingHistory:
         return record.step
 
     @property
-    def latest_record(self) -> TrainingRecord | None:
+    def best_val_perplexity(
+        self,
+    ) -> float | None:
+        record = self.best_record
+
+        if record is None:
+            return None
+
+        return record.val_perplexity
+
+    @property
+    def latest_record(
+        self,
+    ) -> TrainingRecord | None:
         if not self.records:
             return None
 
@@ -126,7 +195,9 @@ class TrainingHistory:
         best = self.best_record
 
         return {
-            "total_evaluations": len(self.records),
+            "total_evaluations": len(
+                self.records
+            ),
             "best_val_loss": (
                 None
                 if best is None
@@ -136,6 +207,11 @@ class TrainingHistory:
                 None
                 if best is None
                 else best.step
+            ),
+            "best_val_perplexity": (
+                None
+                if best is None
+                else best.val_perplexity
             ),
             "latest_step": (
                 None
@@ -151,6 +227,11 @@ class TrainingHistory:
                 None
                 if latest is None
                 else latest.val_loss
+            ),
+            "latest_val_perplexity": (
+                None
+                if latest is None
+                else latest.val_perplexity
             ),
             "latest_learning_rate": (
                 None
@@ -213,15 +294,27 @@ class TrainingHistory:
                 "a 'records' list"
             )
 
-        records = [
-            TrainingRecord(
-                step=item["step"],
-                train_loss=item["train_loss"],
-                val_loss=item["val_loss"],
-                learning_rate=item["learning_rate"],
+        records = []
+
+        for item in records_data:
+            val_loss = item["val_loss"]
+
+            val_perplexity = item.get(
+                "val_perplexity",
+                perplexity_from_loss(val_loss),
             )
-            for item in records_data
-        ]
+
+            records.append(
+                TrainingRecord(
+                    step=item["step"],
+                    train_loss=item["train_loss"],
+                    val_loss=val_loss,
+                    learning_rate=item[
+                        "learning_rate"
+                    ],
+                    val_perplexity=val_perplexity,
+                )
+            )
 
         return cls(records)
 
