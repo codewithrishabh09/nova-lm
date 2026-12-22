@@ -33,6 +33,12 @@ BEST_CHECKPOINT_PATH = (
     / "nova-lm-best.pt"
 )
 
+HISTORY_PATH = (
+    PROJECT_ROOT
+    / "training"
+    / "nova-lm-history.json"
+)
+
 SEED = 42
 
 RESUME_FROM_CHECKPOINT = False
@@ -192,6 +198,8 @@ def main() -> None:
         best_checkpoint_path=(
             BEST_CHECKPOINT_PATH
         ),
+        history_path=HISTORY_PATH,
+        load_history=RESUME_FROM_CHECKPOINT,
     )
 
     trainer.train(
