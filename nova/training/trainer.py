@@ -9,7 +9,6 @@ from nova.training.checkpoint import save_checkpoint
 from nova.training.early_stopping import EarlyStopping
 from nova.training.metrics import TrainingHistory
 from nova.training.scheduler import LearningRateScheduler
-from nova.training.tokenizer_utils import tokenizer_state_dict
 from nova.tokenizer.character import CharacterTokenizer
 
 
@@ -45,6 +44,41 @@ class TrainingConfig:
         self.min_learning_rate = (
             min_learning_rate
         )
+
+        if self.max_steps <= 0:
+            raise ValueError("max_steps must be > 0")
+        if self.batch_size <= 0:
+            raise ValueError("batch_size must be > 0")
+        if self.learning_rate <= 0:
+            raise ValueError("learning_rate must be > 0")
+        if self.log_interval <= 0:
+            raise ValueError("log_interval must be > 0")
+        if self.gradient_clip <= 0:
+            raise ValueError("gradient_clip must be > 0")
+        if self.eval_batches <= 0:
+            raise ValueError("eval_batches must be > 0")
+        if self.checkpoint_interval <= 0:
+            raise ValueError("checkpoint_interval must be > 0")
+        if self.early_stopping_patience < 0:
+            raise ValueError(
+                "early_stopping_patience must be >= 0"
+            )
+        if self.scheduler_warmup_steps < 0:
+            raise ValueError(
+                "scheduler_warmup_steps must be >= 0"
+            )
+        if self.scheduler_warmup_steps > self.max_steps:
+            raise ValueError(
+                "scheduler_warmup_steps must be <= max_steps"
+            )
+        if self.min_learning_rate < 0:
+            raise ValueError(
+                "min_learning_rate must be >= 0"
+            )
+        if self.min_learning_rate > self.learning_rate:
+            raise ValueError(
+                "min_learning_rate must be <= learning_rate"
+            )
 
 
 class Trainer:
@@ -364,7 +398,7 @@ class Trainer:
         scheduler_state_dict: (
             dict[str, Any] | None
         ) = None,
-    ) -> None:
+    ) -> int:
         if start_step < 0:
             raise ValueError(
                 "start_step must be >= 0"
@@ -396,12 +430,14 @@ class Trainer:
                 "max_steps; nothing to do."
             )
             self._print_training_summary()
-            return
+            return start_step
 
+        completed_step = start_step
         for step in range(
             start_step + 1,
             self.config.max_steps + 1,
         ):
+            completed_step = step
             self.scheduler.step(step)
 
             train_loss = self.train_step()
@@ -455,27 +491,6 @@ class Trainer:
                     ),
                 )
 
-        if self.history.latest_record is not None:
-            final_record = self.history.latest_record
-
-            if (
-                final_record.step
-                < self.config.max_steps
-            ):
-                print(
-                    "Performing final evaluation..."
-                )
-
-                train_loss, val_loss = (
-                    self.evaluate()
-                )
-
-                self._process_evaluation(
-                    step=final_record.step,
-                    train_loss=train_loss,
-                    val_loss=val_loss,
-                )
-
         if self.checkpoint_path is not None:
             latest = self.history.latest_record
 
@@ -488,3 +503,4 @@ class Trainer:
                 )
 
         self._print_training_summary()
+        return completed_step
