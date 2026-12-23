@@ -1,5 +1,19 @@
 import torch
 
+from nova.data.language_dataset import LanguageModelDataset
+
+
+def get_batch(
+    dataset: LanguageModelDataset,
+    batch_size: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Sample a batch from a language-model dataset."""
+    return sample_batch(
+        tokens=dataset.tokens,
+        block_size=dataset.block_size,
+        batch_size=batch_size,
+    )
+
 
 def sample_batch(
     *,
