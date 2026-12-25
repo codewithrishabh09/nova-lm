@@ -1,18 +1,24 @@
+import argparse
+import json
 from pathlib import Path
 
 import torch
 
-from nova.config import NOVAConfig
 from nova.data.corpus import prepare_corpus
 from nova.data.language_dataset import LanguageModelDataset
 from nova.data.split import train_val_split
-from nova.model.nova_lm import NOVALM
-from nova.tokenizer.character import CharacterTokenizer
 from nova.training.checkpoint import load_checkpoint
+from nova.training.evaluation import perplexity_from_loss
 from nova.training.trainer import Trainer, TrainingConfig
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+CHECKPOINT_PATH = (
+    PROJECT_ROOT
+    / "checkpoints"
+    / "nova-lm.pt"
+)
 
 DATA_PATH = (
     PROJECT_ROOT
@@ -21,39 +27,76 @@ DATA_PATH = (
     / "tiny.txt"
 )
 
-CHECKPOINT_PATH = (
+REPORT_PATH = (
     PROJECT_ROOT
-    / "checkpoints"
-    / "nova-lm.pt"
+    / "evaluation"
+    / "latest.json"
 )
-
-BEST_CHECKPOINT_PATH = (
-    PROJECT_ROOT
-    / "checkpoints"
-    / "nova-lm-best.pt"
-)
-
-HISTORY_PATH = (
-    PROJECT_ROOT
-    / "training"
-    / "nova-lm-history.json"
-)
-
-SEED = 42
-
-RESUME_FROM_CHECKPOINT = False
 
 BLOCK_SIZE = 8
 TRAIN_RATIO = 0.8
-
-EARLY_STOPPING_PATIENCE = 3
-
-SCHEDULER_WARMUP_STEPS = 10
-MIN_LEARNING_RATE = 3e-4
+BATCH_SIZE = 2
+EVAL_BATCHES = 4
+EVALUATION_SEED = 42
 
 
 def main() -> None:
-    torch.manual_seed(SEED)
+    parser = argparse.ArgumentParser(
+        description="Evaluate a trained NOVA-LM checkpoint"
+    )
+
+    parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=CHECKPOINT_PATH,
+        help="Path to NOVA-LM checkpoint",
+    )
+
+    parser.add_argument(
+        "--eval-batches",
+        type=int,
+        default=EVAL_BATCHES,
+        help="Number of batches used for evaluation",
+    )
+
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=EVALUATION_SEED,
+        help="Random seed used for deterministic evaluation",
+    )
+
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=REPORT_PATH,
+        help="Path where the evaluation JSON report is written",
+    )
+
+    args = parser.parse_args()
+
+    if args.eval_batches <= 0:
+        raise ValueError(
+            "eval-batches must be > 0"
+        )
+
+    if args.seed < 0:
+        raise ValueError(
+            "seed must be >= 0"
+        )
+
+    model, optimizer, metadata, tokenizer = (
+        load_checkpoint(
+            args.checkpoint
+        )
+    )
+
+    if model.config.block_size != BLOCK_SIZE:
+        raise ValueError(
+            "Checkpoint block size does not match "
+            f"evaluation block size: "
+            f"{model.config.block_size} != {BLOCK_SIZE}"
+        )
 
     raw_text = DATA_PATH.read_text(
         encoding="utf-8"
@@ -62,108 +105,6 @@ def main() -> None:
     prepared_text = prepare_corpus(
         raw_text
     )
-
-    start_step = 0
-    best_val_loss = None
-    bad_evaluations = 0
-    scheduler_state_dict = None
-
-    training_config = TrainingConfig(
-        max_steps=300,
-        batch_size=2,
-        learning_rate=3e-3,
-        log_interval=25,
-        gradient_clip=1.0,
-        eval_batches=4,
-        checkpoint_interval=100,
-        early_stopping_patience=(
-            EARLY_STOPPING_PATIENCE
-        ),
-        scheduler_warmup_steps=(
-            SCHEDULER_WARMUP_STEPS
-        ),
-        min_learning_rate=(
-            MIN_LEARNING_RATE
-        ),
-    )
-
-    if RESUME_FROM_CHECKPOINT:
-        (
-            model,
-            optimizer,
-            metadata,
-            tokenizer,
-        ) = load_checkpoint(
-            CHECKPOINT_PATH
-        )
-
-        start_step = metadata["step"]
-        best_val_loss = metadata[
-            "best_val_loss"
-        ]
-        bad_evaluations = metadata[
-            "bad_evaluations"
-        ]
-        scheduler_state_dict = metadata[
-            "scheduler_state_dict"
-        ]
-
-        print(
-            f"Resuming from step {start_step}"
-        )
-
-        print(
-            f"Previous train_loss="
-            f"{metadata['train_loss']:.4f}"
-        )
-
-        print(
-            f"Previous val_loss="
-            f"{metadata['val_loss']:.4f}"
-        )
-
-        print(
-            f"Best val_loss="
-            f"{best_val_loss:.4f}"
-        )
-
-        print(
-            f"Bad evaluations="
-            f"{bad_evaluations}"
-        )
-
-        if scheduler_state_dict is not None:
-            print(
-                "Learning-rate scheduler state "
-                "restored."
-            )
-
-        if model.config.block_size != BLOCK_SIZE:
-            raise ValueError(
-                "Checkpoint block_size does not "
-                f"match BLOCK_SIZE={BLOCK_SIZE}"
-            )
-
-    else:
-        tokenizer = CharacterTokenizer(
-            prepared_text
-        )
-
-        config = NOVAConfig(
-            vocab_size=tokenizer.vocab_size,
-            block_size=BLOCK_SIZE,
-            embedding_dim=16,
-            num_heads=4,
-            num_layers=2,
-            dropout=0.0,
-        )
-
-        model = NOVALM(config)
-
-        optimizer = torch.optim.AdamW(
-            model.parameters(),
-            lr=training_config.learning_rate,
-        )
 
     tokens = torch.tensor(
         tokenizer.encode(prepared_text),
@@ -187,28 +128,114 @@ def main() -> None:
         block_size=BLOCK_SIZE,
     )
 
+    config = TrainingConfig(
+        max_steps=max(
+            metadata["step"],
+            1,
+        ),
+        batch_size=BATCH_SIZE,
+        eval_batches=args.eval_batches,
+    )
+
     trainer = Trainer(
         model=model,
         optimizer=optimizer,
         train_dataset=train_dataset,
         val_dataset=val_dataset,
         tokenizer=tokenizer,
-        config=training_config,
-        checkpoint_path=CHECKPOINT_PATH,
-        best_checkpoint_path=(
-            BEST_CHECKPOINT_PATH
-        ),
-        history_path=HISTORY_PATH,
-        load_history=RESUME_FROM_CHECKPOINT,
+        config=config,
     )
 
-    trainer.train(
-        start_step=start_step,
-        best_val_loss=best_val_loss,
-        bad_evaluations=bad_evaluations,
-        scheduler_state_dict=(
-            scheduler_state_dict
+    train_loss = trainer.evaluate_dataset(
+        train_dataset,
+        args.eval_batches,
+        evaluation_seed=args.seed,
+    )
+
+    val_loss = trainer.evaluate_dataset(
+        val_dataset,
+        args.eval_batches,
+        evaluation_seed=args.seed,
+    )
+
+    train_perplexity = perplexity_from_loss(
+        train_loss
+    )
+
+    val_perplexity = perplexity_from_loss(
+        val_loss
+    )
+
+    report = {
+        "checkpoint": str(
+            args.checkpoint
         ),
+        "checkpoint_step": metadata["step"],
+        "evaluation": {
+            "seed": args.seed,
+            "batches": args.eval_batches,
+        },
+        "train": {
+            "loss": train_loss,
+            "perplexity": train_perplexity,
+        },
+        "validation": {
+            "loss": val_loss,
+            "perplexity": val_perplexity,
+        },
+    }
+
+    args.report.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    args.report.write_text(
+        json.dumps(
+            report,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    print()
+    print("NOVA-LM Evaluation")
+    print("==================")
+    print()
+    print(
+        f"Checkpoint: {args.checkpoint}"
+    )
+    print(
+        f"Checkpoint step: {metadata['step']}"
+    )
+    print(
+        f"Evaluation seed: {args.seed}"
+    )
+    print(
+        f"Evaluation batches: {args.eval_batches}"
+    )
+    print()
+    print("Train")
+    print("-----")
+    print(
+        f"Loss:       {train_loss:.4f}"
+    )
+    print(
+        f"Perplexity: {train_perplexity:.4f}"
+    )
+    print()
+    print("Validation")
+    print("----------")
+    print(
+        f"Loss:       {val_loss:.4f}"
+    )
+    print(
+        f"Perplexity: {val_perplexity:.4f}"
+    )
+    print()
+    print(
+        f"Report: {args.report}"
     )
 
 
