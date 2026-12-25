@@ -1,4 +1,5 @@
 import argparse
+import json
 from pathlib import Path
 
 import torch
@@ -26,10 +27,17 @@ DATA_PATH = (
     / "tiny.txt"
 )
 
+REPORT_PATH = (
+    PROJECT_ROOT
+    / "evaluation"
+    / "latest.json"
+)
+
 BLOCK_SIZE = 8
 TRAIN_RATIO = 0.8
 BATCH_SIZE = 2
 EVAL_BATCHES = 4
+EVALUATION_SEED = 42
 
 
 def main() -> None:
@@ -51,6 +59,20 @@ def main() -> None:
         help="Number of batches used for evaluation",
     )
 
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=EVALUATION_SEED,
+        help="Random seed used for deterministic evaluation",
+    )
+
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=REPORT_PATH,
+        help="Path where the evaluation JSON report is written",
+    )
+
     args = parser.parse_args()
 
     if args.eval_batches <= 0:
@@ -58,11 +80,23 @@ def main() -> None:
             "eval-batches must be > 0"
         )
 
+    if args.seed < 0:
+        raise ValueError(
+            "seed must be >= 0"
+        )
+
     model, optimizer, metadata, tokenizer = (
         load_checkpoint(
             args.checkpoint
         )
     )
+
+    if model.config.block_size != BLOCK_SIZE:
+        raise ValueError(
+            "Checkpoint block size does not match "
+            f"evaluation block size: "
+            f"{model.config.block_size} != {BLOCK_SIZE}"
+        )
 
     raw_text = DATA_PATH.read_text(
         encoding="utf-8"
@@ -115,11 +149,13 @@ def main() -> None:
     train_loss = trainer.evaluate_dataset(
         train_dataset,
         args.eval_batches,
+        evaluation_seed=args.seed,
     )
 
     val_loss = trainer.evaluate_dataset(
         val_dataset,
         args.eval_batches,
+        evaluation_seed=args.seed,
     )
 
     train_perplexity = perplexity_from_loss(
@@ -128,6 +164,32 @@ def main() -> None:
 
     val_perplexity = perplexity_from_loss(
         val_loss
+    )
+
+    report = {
+        "checkpoint": str(args.checkpoint),
+        "checkpoint_step": metadata["step"],
+        "evaluation": {
+            "seed": args.seed,
+            "batches": args.eval_batches,
+        },
+        "train": {
+            "loss": train_loss,
+            "perplexity": train_perplexity,
+        },
+        "validation": {
+            "loss": val_loss,
+            "perplexity": val_perplexity,
+        },
+    }
+
+    args.report.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+    args.report.write_text(
+        json.dumps(report, indent=2) + "\n",
+        encoding="utf-8",
     )
 
     print()
@@ -140,6 +202,8 @@ def main() -> None:
     print(
         f"Checkpoint step: {metadata['step']}"
     )
+    print(f"Evaluation seed: {args.seed}")
+    print(f"Evaluation batches: {args.eval_batches}")
     print()
     print("Train")
     print("-----")
@@ -158,6 +222,8 @@ def main() -> None:
     print(
         f"Perplexity: {val_perplexity:.4f}"
     )
+    print()
+    print(f"Report: {args.report}")
 
 
 if __name__ == "__main__":
