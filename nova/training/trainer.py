@@ -122,20 +122,14 @@ class Trainer:
             self.history = TrainingHistory()
 
         self.early_stopping = EarlyStopping(
-            patience=(
-                config.early_stopping_patience
-            )
+            patience=config.early_stopping_patience
         )
 
         self.scheduler = LearningRateScheduler(
             optimizer=self.optimizer,
             max_steps=config.max_steps,
-            warmup_steps=(
-                config.scheduler_warmup_steps
-            ),
-            min_learning_rate=(
-                config.min_learning_rate
-            ),
+            warmup_steps=config.scheduler_warmup_steps,
+            min_learning_rate=config.min_learning_rate,
         )
 
     def get_batch(
@@ -183,44 +177,68 @@ class Trainer:
         self,
         dataset: LanguageModelDataset,
         batches: int,
+        evaluation_seed: int | None = None,
     ) -> float:
+        if batches <= 0:
+            raise ValueError(
+                "batches must be > 0"
+            )
+
+        if evaluation_seed is not None and evaluation_seed < 0:
+            raise ValueError(
+                "evaluation_seed must be >= 0"
+            )
+
         self.model.eval()
 
-        losses: list[float] = []
+        def run_evaluation() -> float:
+            losses: list[float] = []
 
-        for _ in range(batches):
-            inputs, targets = self.get_batch(
-                dataset
-            )
-
-            _, loss = self.model(
-                inputs,
-                targets,
-            )
-
-            if loss is None:
-                raise RuntimeError(
-                    "Evaluation did not produce a loss"
+            for _ in range(batches):
+                inputs, targets = self.get_batch(
+                    dataset
                 )
 
-            losses.append(float(loss.item()))
+                _, loss = self.model(
+                    inputs,
+                    targets,
+                )
 
-        if not losses:
-            raise RuntimeError(
-                "Evaluation produced no losses"
-            )
+                if loss is None:
+                    raise RuntimeError(
+                        "Evaluation did not produce a loss"
+                    )
 
-        return sum(losses) / len(losses)
+                losses.append(float(loss.item()))
 
-    def evaluate(self) -> tuple[float, float]:
+            if not losses:
+                raise RuntimeError(
+                    "Evaluation produced no losses"
+                )
+
+            return sum(losses) / len(losses)
+
+        if evaluation_seed is None:
+            return run_evaluation()
+
+        with torch.random.fork_rng():
+            torch.manual_seed(evaluation_seed)
+            return run_evaluation()
+
+    def evaluate(
+        self,
+        evaluation_seed: int | None = None,
+    ) -> tuple[float, float]:
         train_loss = self.evaluate_dataset(
             self.train_dataset,
             self.config.eval_batches,
+            evaluation_seed=evaluation_seed,
         )
 
         val_loss = self.evaluate_dataset(
             self.val_dataset,
             self.config.eval_batches,
+            evaluation_seed=evaluation_seed,
         )
 
         return train_loss, val_loss
@@ -433,11 +451,13 @@ class Trainer:
             return start_step
 
         completed_step = start_step
+
         for step in range(
             start_step + 1,
             self.config.max_steps + 1,
         ):
             completed_step = step
+
             self.scheduler.step(step)
 
             train_loss = self.train_step()
@@ -503,4 +523,5 @@ class Trainer:
                 )
 
         self._print_training_summary()
+
         return completed_step
