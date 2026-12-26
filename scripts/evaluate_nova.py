@@ -1,5 +1,4 @@
 import argparse
-import json
 from pathlib import Path
 
 import torch
@@ -8,7 +7,11 @@ from nova.data.corpus import prepare_corpus
 from nova.data.language_dataset import LanguageModelDataset
 from nova.data.split import train_val_split
 from nova.training.checkpoint import load_checkpoint
-from nova.training.evaluation import perplexity_from_loss
+from nova.training.evaluation import (
+    EvaluationHistory,
+    EvaluationResult,
+    perplexity_from_loss,
+)
 from nova.training.trainer import Trainer, TrainingConfig
 
 
@@ -31,6 +34,12 @@ REPORT_PATH = (
     PROJECT_ROOT
     / "evaluation"
     / "latest.json"
+)
+
+HISTORY_PATH = (
+    PROJECT_ROOT
+    / "evaluation"
+    / "history.json"
 )
 
 BLOCK_SIZE = 8
@@ -70,7 +79,14 @@ def main() -> None:
         "--report",
         type=Path,
         default=REPORT_PATH,
-        help="Path where the evaluation JSON report is written",
+        help="Path where the latest evaluation JSON is written",
+    )
+
+    parser.add_argument(
+        "--history",
+        type=Path,
+        default=HISTORY_PATH,
+        help="Path where evaluation history is written",
     )
 
     args = parser.parse_args()
@@ -158,39 +174,43 @@ def main() -> None:
         evaluation_seed=args.seed,
     )
 
-    train_perplexity = perplexity_from_loss(
-        train_loss
+    result = EvaluationResult(
+        checkpoint=str(args.checkpoint),
+        checkpoint_step=metadata["step"],
+        seed=args.seed,
+        batches=args.eval_batches,
+        train_loss=train_loss,
+        train_perplexity=perplexity_from_loss(
+            train_loss
+        ),
+        val_loss=val_loss,
+        val_perplexity=perplexity_from_loss(
+            val_loss
+        ),
     )
 
-    val_perplexity = perplexity_from_loss(
-        val_loss
+    history = EvaluationHistory.load(
+        args.history
     )
 
-    report = {
-        "checkpoint": str(args.checkpoint),
-        "checkpoint_step": metadata["step"],
-        "evaluation": {
-            "seed": args.seed,
-            "batches": args.eval_batches,
-        },
-        "train": {
-            "loss": train_loss,
-            "perplexity": train_perplexity,
-        },
-        "validation": {
-            "loss": val_loss,
-            "perplexity": val_perplexity,
-        },
-    }
+    history.add(result)
+    history.save(args.history)
 
     args.report.parent.mkdir(
         parents=True,
         exist_ok=True,
     )
+
     args.report.write_text(
-        json.dumps(report, indent=2) + "\n",
+        __import__("json").dumps(
+            result.to_dict(),
+            indent=2,
+        )
+        + "\n",
         encoding="utf-8",
     )
+
+    summary = history.summary()
 
     print()
     print("NOVA-LM Evaluation")
@@ -200,30 +220,61 @@ def main() -> None:
         f"Checkpoint: {args.checkpoint}"
     )
     print(
-        f"Checkpoint step: {metadata['step']}"
+        f"Checkpoint step: "
+        f"{result.checkpoint_step}"
     )
-    print(f"Evaluation seed: {args.seed}")
-    print(f"Evaluation batches: {args.eval_batches}")
+    print(
+        f"Evaluation seed: "
+        f"{result.seed}"
+    )
+    print(
+        f"Evaluation batches: "
+        f"{result.batches}"
+    )
     print()
     print("Train")
     print("-----")
     print(
-        f"Loss:       {train_loss:.4f}"
+        f"Loss:       "
+        f"{result.train_loss:.4f}"
     )
     print(
-        f"Perplexity: {train_perplexity:.4f}"
+        f"Perplexity: "
+        f"{result.train_perplexity:.4f}"
     )
     print()
     print("Validation")
     print("----------")
     print(
-        f"Loss:       {val_loss:.4f}"
+        f"Loss:       "
+        f"{result.val_loss:.4f}"
     )
     print(
-        f"Perplexity: {val_perplexity:.4f}"
+        f"Perplexity: "
+        f"{result.val_perplexity:.4f}"
     )
     print()
-    print(f"Report: {args.report}")
+    print("Evaluation History")
+    print("------------------")
+    print(
+        f"Total evaluations: "
+        f"{summary['total_evaluations']}"
+    )
+    print(
+        f"Best val_loss: "
+        f"{summary['best_val_loss']:.4f}"
+    )
+    print(
+        f"Best val_perplexity: "
+        f"{summary['best_val_perplexity']:.4f}"
+    )
+    print()
+    print(
+        f"Latest report: {args.report}"
+    )
+    print(
+        f"History: {args.history}"
+    )
 
 
 if __name__ == "__main__":
