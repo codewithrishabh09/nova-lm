@@ -1,0 +1,16 @@
+{
+  "checkpoint": "/home/rishabh/Documents/AI Projects/nova-lm/checkpoints/nova-lm.pt",
+  "checkpoint_step": 150,
+  "evaluation": {
+    "seed": 42,
+    "batches": 4
+  },
+  "train": {
+    "loss": 1.4825527369976044,
+    "perplexity": 4.404174041314972
+  },
+  "validation": {
+    "loss": 3.5457171201705933,
+    "perplexity": 34.664535068377766
+  }
+}
