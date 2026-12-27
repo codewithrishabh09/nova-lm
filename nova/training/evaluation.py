@@ -274,6 +274,29 @@ class EvaluationHistory:
             key=lambda result: result.val_perplexity,
         )
 
+    def compare(
+        self,
+        limit: int | None = None,
+    ) -> list[EvaluationResult]:
+        """Return recent evaluation results for comparison.
+
+        Results preserve the order stored in evaluation history.
+        When limit is provided, only the most recent evaluations
+        are returned.
+        """
+
+        if limit is not None and limit <= 0:
+            raise ValueError(
+                "limit must be > 0"
+            )
+
+        if limit is None:
+            return list(self.results)
+
+        return list(
+            self.results[-limit:]
+        )
+
     def summary(self) -> dict[str, Any]:
         """Return a compact comparison summary."""
 
