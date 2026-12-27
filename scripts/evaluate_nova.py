@@ -1,4 +1,5 @@
 import argparse
+import json
 from pathlib import Path
 
 import torch
@@ -47,6 +48,79 @@ TRAIN_RATIO = 0.8
 BATCH_SIZE = 2
 EVAL_BATCHES = 4
 EVALUATION_SEED = 42
+DEFAULT_COMPARISON_LIMIT = 5
+
+
+def print_comparison(
+    history: EvaluationHistory,
+    limit: int,
+    history_path: Path,
+) -> None:
+    """Print evaluation history without loading a model."""
+
+    results = history.compare(limit)
+
+    print()
+    print("NOVA-LM Evaluation Comparison")
+    print("=============================")
+    print()
+
+    if not results:
+        print("No evaluation history found.")
+        print()
+        print(f"History: {history_path}")
+        return
+
+    print(
+        f"Evaluations shown: {len(results)}"
+    )
+    print()
+
+    print(
+        f"{'Step':<8}"
+        f"{'Seed':<8}"
+        f"{'Batches':<10}"
+        f"{'Val Loss':<12}"
+        f"{'Val PPL':<12}"
+    )
+    print("-" * 50)
+
+    for result in results:
+        print(
+            f"{result.checkpoint_step:<8}"
+            f"{result.seed:<8}"
+            f"{result.batches:<10}"
+            f"{result.val_loss:<12.4f}"
+            f"{result.val_perplexity:<12.4f}"
+        )
+
+    best = history.best_validation
+
+    if best is not None:
+        print()
+        print("Best Validation")
+        print("---------------")
+        print(
+            f"Step:           "
+            f"{best.checkpoint_step}"
+        )
+        print(
+            f"Val Loss:       "
+            f"{best.val_loss:.4f}"
+        )
+        print(
+            f"Val Perplexity: "
+            f"{best.val_perplexity:.4f}"
+        )
+
+    print()
+    print(
+        f"Total evaluations: "
+        f"{len(history.results)}"
+    )
+    print(
+        f"History: {history_path}"
+    )
 
 
 def main() -> None:
@@ -92,17 +166,34 @@ def main() -> None:
     parser.add_argument(
         "--compare",
         action="store_true",
-        help="Compare this evaluation with the previous run",
+        help="Compare saved evaluation history without loading a checkpoint",
     )
 
     parser.add_argument(
         "--limit",
         type=int,
-        default=5,
-        help="Maximum number of previous evaluations to compare",
+        default=DEFAULT_COMPARISON_LIMIT,
+        help="Maximum number of evaluations shown in comparison mode",
     )
 
     args = parser.parse_args()
+
+    if args.limit <= 0:
+        raise ValueError(
+            "limit must be > 0"
+        )
+
+    if args.compare:
+        history = EvaluationHistory.load(
+            args.history
+        )
+
+        print_comparison(
+            history=history,
+            limit=args.limit,
+            history_path=args.history,
+        )
+        return
 
     if args.eval_batches <= 0:
         raise ValueError(
@@ -112,11 +203,6 @@ def main() -> None:
     if args.seed < 0:
         raise ValueError(
             "seed must be >= 0"
-        )
-
-    if args.limit <= 0:
-        raise ValueError(
-            "limit must be > 0"
         )
 
     model, optimizer, metadata, tokenizer = (
@@ -210,8 +296,6 @@ def main() -> None:
     history = EvaluationHistory.load(
         args.history
     )
-    previous_results = list(history.results)
-    previous_result = history.latest
 
     history.add(result)
     history.save(args.history)
@@ -222,7 +306,7 @@ def main() -> None:
     )
 
     args.report.write_text(
-        __import__("json").dumps(
+        json.dumps(
             result.to_dict(),
             indent=2,
         )
@@ -232,98 +316,82 @@ def main() -> None:
 
     summary = history.summary()
 
-    if args.compare:
-        print()
-        print("Evaluation Comparison")
-        print("---------------------")
-
-        if previous_result is None:
-            print(
-                "No previous evaluation is available for comparison."
-            )
-        else:
-            recent_results = previous_results[-args.limit:]
-            print(
-                f"Comparing with the most recent "
-                f"{len(recent_results)} previous evaluation(s):"
-            )
-            for previous in recent_results:
-                print(
-                    f"step={previous.checkpoint_step}, "
-                    f"seed={previous.seed}, batches={previous.batches}, "
-                    f"val_loss={previous.val_loss:.4f} "
-                    f"(change {result.val_loss - previous.val_loss:+.4f}), "
-                    f"val_perplexity={previous.val_perplexity:.4f} "
-                    "(change "
-                    f"{result.val_perplexity - previous.val_perplexity:+.4f})"
-                )
-            print(
-                "Current: "
-                f"step={result.checkpoint_step}, "
-                f"val_loss={result.val_loss:.4f}, "
-                f"val_perplexity={result.val_perplexity:.4f}"
-            )
-
     print()
     print("NOVA-LM Evaluation")
     print("==================")
     print()
+
     print(
         f"Checkpoint: {args.checkpoint}"
     )
+
     print(
         f"Checkpoint step: "
         f"{result.checkpoint_step}"
     )
+
     print(
         f"Evaluation seed: "
         f"{result.seed}"
     )
+
     print(
         f"Evaluation batches: "
         f"{result.batches}"
     )
+
     print()
     print("Train")
     print("-----")
+
     print(
         f"Loss:       "
         f"{result.train_loss:.4f}"
     )
+
     print(
         f"Perplexity: "
         f"{result.train_perplexity:.4f}"
     )
+
     print()
     print("Validation")
     print("----------")
+
     print(
         f"Loss:       "
         f"{result.val_loss:.4f}"
     )
+
     print(
         f"Perplexity: "
         f"{result.val_perplexity:.4f}"
     )
+
     print()
     print("Evaluation History")
     print("------------------")
+
     print(
         f"Total evaluations: "
         f"{summary['total_evaluations']}"
     )
+
     print(
         f"Best val_loss: "
         f"{summary['best_val_loss']:.4f}"
     )
+
     print(
         f"Best val_perplexity: "
         f"{summary['best_val_perplexity']:.4f}"
     )
+
     print()
     print(
         f"Latest report: {args.report}"
     )
+
     print(
         f"History: {args.history}"
     )
