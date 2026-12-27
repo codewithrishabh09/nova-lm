@@ -95,6 +95,13 @@ def main() -> None:
         help="Compare this evaluation with the previous run",
     )
 
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=5,
+        help="Maximum number of previous evaluations to compare",
+    )
+
     args = parser.parse_args()
 
     if args.eval_batches <= 0:
@@ -105,6 +112,11 @@ def main() -> None:
     if args.seed < 0:
         raise ValueError(
             "seed must be >= 0"
+        )
+
+    if args.limit <= 0:
+        raise ValueError(
+            "limit must be > 0"
         )
 
     model, optimizer, metadata, tokenizer = (
@@ -198,6 +210,7 @@ def main() -> None:
     history = EvaluationHistory.load(
         args.history
     )
+    previous_results = list(history.results)
     previous_result = history.latest
 
     history.add(result)
@@ -229,25 +242,26 @@ def main() -> None:
                 "No previous evaluation is available for comparison."
             )
         else:
+            recent_results = previous_results[-args.limit:]
             print(
-                "Previous: "
-                f"step={previous_result.checkpoint_step}, "
-                f"val_loss={previous_result.val_loss:.4f}, "
-                "val_perplexity="
-                f"{previous_result.val_perplexity:.4f}"
+                f"Comparing with the most recent "
+                f"{len(recent_results)} previous evaluation(s):"
             )
+            for previous in recent_results:
+                print(
+                    f"step={previous.checkpoint_step}, "
+                    f"seed={previous.seed}, batches={previous.batches}, "
+                    f"val_loss={previous.val_loss:.4f} "
+                    f"(change {result.val_loss - previous.val_loss:+.4f}), "
+                    f"val_perplexity={previous.val_perplexity:.4f} "
+                    "(change "
+                    f"{result.val_perplexity - previous.val_perplexity:+.4f})"
+                )
             print(
-                "Current:  "
+                "Current: "
                 f"step={result.checkpoint_step}, "
                 f"val_loss={result.val_loss:.4f}, "
-                "val_perplexity="
-                f"{result.val_perplexity:.4f}"
-            )
-            print(
-                "Change:   "
-                f"val_loss={result.val_loss - previous_result.val_loss:+.4f}, "
-                "val_perplexity="
-                f"{result.val_perplexity - previous_result.val_perplexity:+.4f}"
+                f"val_perplexity={result.val_perplexity:.4f}"
             )
 
     print()
