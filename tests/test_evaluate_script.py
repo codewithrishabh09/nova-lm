@@ -55,6 +55,8 @@ def test_evaluate_script_rejects_invalid_eval_batches(
     class FakeArgs:
         eval_batches = 0
         seed = 42
+        compare = False
+        limit = evaluate_nova.DEFAULT_COMPARISON_LIMIT
 
     monkeypatch.setattr(
         evaluate_nova.argparse.ArgumentParser,
@@ -77,6 +79,8 @@ def test_evaluate_script_rejects_negative_seed(
     class FakeArgs:
         eval_batches = 4
         seed = -1
+        compare = False
+        limit = evaluate_nova.DEFAULT_COMPARISON_LIMIT
 
     monkeypatch.setattr(
         evaluate_nova.argparse.ArgumentParser,
