@@ -89,6 +89,12 @@ def main() -> None:
         help="Path where evaluation history is written",
     )
 
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Compare this evaluation with the previous run",
+    )
+
     args = parser.parse_args()
 
     if args.eval_batches <= 0:
@@ -192,6 +198,7 @@ def main() -> None:
     history = EvaluationHistory.load(
         args.history
     )
+    previous_result = history.latest
 
     history.add(result)
     history.save(args.history)
@@ -211,6 +218,37 @@ def main() -> None:
     )
 
     summary = history.summary()
+
+    if args.compare:
+        print()
+        print("Evaluation Comparison")
+        print("---------------------")
+
+        if previous_result is None:
+            print(
+                "No previous evaluation is available for comparison."
+            )
+        else:
+            print(
+                "Previous: "
+                f"step={previous_result.checkpoint_step}, "
+                f"val_loss={previous_result.val_loss:.4f}, "
+                "val_perplexity="
+                f"{previous_result.val_perplexity:.4f}"
+            )
+            print(
+                "Current:  "
+                f"step={result.checkpoint_step}, "
+                f"val_loss={result.val_loss:.4f}, "
+                "val_perplexity="
+                f"{result.val_perplexity:.4f}"
+            )
+            print(
+                "Change:   "
+                f"val_loss={result.val_loss - previous_result.val_loss:+.4f}, "
+                "val_perplexity="
+                f"{result.val_perplexity - previous_result.val_perplexity:+.4f}"
+            )
 
     print()
     print("NOVA-LM Evaluation")
