@@ -49,6 +49,7 @@ BATCH_SIZE = 2
 EVAL_BATCHES = 4
 EVALUATION_SEED = 42
 DEFAULT_COMPARISON_LIMIT = 5
+DEFAULT_REGRESSION_TOLERANCE = 0.0
 
 
 def print_comparison(
@@ -176,11 +177,29 @@ def main() -> None:
         help="Maximum number of evaluations shown in comparison mode",
     )
 
+    parser.add_argument(
+        "--check-regression",
+        action="store_true",
+        help="Fail when the current evaluation regresses against the historical best",
+    )
+
+    parser.add_argument(
+        "--regression-tolerance",
+        type=float,
+        default=DEFAULT_REGRESSION_TOLERANCE,
+        help="Allowed relative validation-loss regression, e.g. 0.05 for 5%%",
+    )
+
     args = parser.parse_args()
 
     if args.limit <= 0:
         raise ValueError(
             "limit must be > 0"
+        )
+
+    if not 0.0 <= args.regression_tolerance:
+        raise ValueError(
+            "regression-tolerance must be >= 0"
         )
 
     if args.compare:
@@ -297,6 +316,11 @@ def main() -> None:
         args.history
     )
 
+    regression_check = history.check_regression(
+        current=result,
+        tolerance=args.regression_tolerance,
+    )
+
     history.add(result)
     history.save(args.history)
 
@@ -368,6 +392,51 @@ def main() -> None:
         f"{result.val_perplexity:.4f}"
     )
 
+    if args.check_regression:
+        print()
+        print("Regression Check")
+        print("----------------")
+
+        if regression_check.baseline_loss is None:
+            print(
+                "Status: PASS"
+            )
+            print(
+                "No previous evaluation exists; "
+                "regression check skipped."
+            )
+        else:
+            print(
+                f"Baseline val_loss: "
+                f"{regression_check.baseline_loss:.4f}"
+            )
+
+            print(
+                f"Allowed val_loss:   "
+                f"{regression_check.allowed_loss:.4f}"
+            )
+
+            if regression_check.change is not None:
+                print(
+                    f"Change:             "
+                    f"{regression_check.change:+.4f}"
+                )
+
+            if regression_check.change_percent is not None:
+                print(
+                    f"Change (%):        "
+                    f"{regression_check.change_percent:+.2f}%"
+                )
+
+            if regression_check.regressed:
+                print(
+                    "Status: FAIL - evaluation regression detected"
+                )
+            else:
+                print(
+                    "Status: PASS - no evaluation regression detected"
+                )
+
     print()
     print("Evaluation History")
     print("------------------")
@@ -395,6 +464,12 @@ def main() -> None:
     print(
         f"History: {args.history}"
     )
+
+    if (
+        args.check_regression
+        and regression_check.regressed
+    ):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
