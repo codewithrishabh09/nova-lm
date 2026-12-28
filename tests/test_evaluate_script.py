@@ -57,6 +57,8 @@ def test_evaluate_script_rejects_invalid_eval_batches(
         seed = 42
         compare = False
         limit = evaluate_nova.DEFAULT_COMPARISON_LIMIT
+        check_regression = False
+        regression_tolerance = evaluate_nova.DEFAULT_REGRESSION_TOLERANCE
 
     monkeypatch.setattr(
         evaluate_nova.argparse.ArgumentParser,
@@ -81,6 +83,8 @@ def test_evaluate_script_rejects_negative_seed(
         seed = -1
         compare = False
         limit = evaluate_nova.DEFAULT_COMPARISON_LIMIT
+        check_regression = False
+        regression_tolerance = evaluate_nova.DEFAULT_REGRESSION_TOLERANCE
 
     monkeypatch.setattr(
         evaluate_nova.argparse.ArgumentParser,
