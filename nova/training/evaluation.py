@@ -200,6 +200,113 @@ class EvaluationResult:
         )
 
 
+@dataclass(frozen=True)
+class RegressionCheck:
+    """Describe whether an evaluation exceeds the regression tolerance."""
+
+    current_loss: float
+    baseline_loss: float | None
+    tolerance: float
+    allowed_loss: float | None
+    regressed: bool
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.current_loss):
+            raise ValueError(
+                "current_loss must be finite"
+            )
+
+        if self.current_loss < 0:
+            raise ValueError(
+                "current_loss must be >= 0"
+            )
+
+        if self.baseline_loss is not None:
+            if not math.isfinite(
+                self.baseline_loss
+            ):
+                raise ValueError(
+                    "baseline_loss must be finite"
+                )
+
+            if self.baseline_loss < 0:
+                raise ValueError(
+                    "baseline_loss must be >= 0"
+                )
+
+        if not math.isfinite(
+            self.tolerance
+        ):
+            raise ValueError(
+                "tolerance must be finite"
+            )
+
+        if self.tolerance < 0:
+            raise ValueError(
+                "tolerance must be >= 0"
+            )
+
+        if (
+            self.baseline_loss is None
+            and self.allowed_loss is not None
+        ):
+            raise ValueError(
+                "allowed_loss requires a baseline_loss"
+            )
+
+        if (
+            self.baseline_loss is not None
+            and self.allowed_loss is None
+        ):
+            raise ValueError(
+                "allowed_loss is required when "
+                "baseline_loss is provided"
+            )
+
+        if self.allowed_loss is not None:
+            if not math.isfinite(
+                self.allowed_loss
+            ):
+                raise ValueError(
+                    "allowed_loss must be finite"
+                )
+
+            if self.allowed_loss < 0:
+                raise ValueError(
+                    "allowed_loss must be >= 0"
+                )
+
+    @property
+    def change(self) -> float | None:
+        """Return absolute validation-loss change."""
+
+        if self.baseline_loss is None:
+            return None
+
+        return self.current_loss - self.baseline_loss
+
+    @property
+    def change_percent(self) -> float | None:
+        """Return percentage change from the baseline."""
+
+        if self.baseline_loss is None:
+            return None
+
+        if self.baseline_loss == 0:
+            if self.current_loss == 0:
+                return 0.0
+
+            return math.inf
+
+        return (
+            (
+                self.current_loss
+                - self.baseline_loss
+            )
+            / self.baseline_loss
+        ) * 100.0
+
+
 class EvaluationHistory:
     """Persist and compare multiple NOVA-LM evaluation runs."""
 
@@ -278,12 +385,7 @@ class EvaluationHistory:
         self,
         limit: int | None = None,
     ) -> list[EvaluationResult]:
-        """Return recent evaluation results for comparison.
-
-        Results preserve the order stored in evaluation history.
-        When limit is provided, only the most recent evaluations
-        are returned.
-        """
+        """Return recent evaluation results for comparison."""
 
         if limit is not None and limit <= 0:
             raise ValueError(
@@ -295,6 +397,57 @@ class EvaluationHistory:
 
         return list(
             self.results[-limit:]
+        )
+
+    def check_regression(
+        self,
+        current: EvaluationResult,
+        tolerance: float = 0.0,
+    ) -> RegressionCheck:
+        """Check whether current validation loss regressed.
+
+        The current result must not already be present in the
+        history when this method is called. The best historical
+        validation loss is used as the baseline.
+        """
+
+        if not math.isfinite(
+            tolerance
+        ):
+            raise ValueError(
+                "tolerance must be finite"
+            )
+
+        if tolerance < 0:
+            raise ValueError(
+                "tolerance must be >= 0"
+            )
+
+        baseline = self.best_validation
+
+        if baseline is None:
+            return RegressionCheck(
+                current_loss=current.val_loss,
+                baseline_loss=None,
+                tolerance=tolerance,
+                allowed_loss=None,
+                regressed=False,
+            )
+
+        allowed_loss = (
+            baseline.val_loss
+            * (1.0 + tolerance)
+        )
+
+        return RegressionCheck(
+            current_loss=current.val_loss,
+            baseline_loss=baseline.val_loss,
+            tolerance=tolerance,
+            allowed_loss=allowed_loss,
+            regressed=(
+                current.val_loss
+                > allowed_loss
+            ),
         )
 
     def summary(self) -> dict[str, Any]:
