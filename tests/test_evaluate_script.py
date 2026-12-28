@@ -277,3 +277,66 @@ def test_compare_mode_rejects_invalid_limit(
         match="limit must be > 0",
     ):
         evaluate_nova.main()
+
+
+def test_regression_tolerance_default_is_zero() -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    assert (
+        evaluate_nova.DEFAULT_REGRESSION_TOLERANCE
+        == 0.0
+    )
+
+
+def test_check_regression_flag_is_available(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    # Use an isolated, missing history file so the test does not
+    # depend on the real evaluation history in experiments/.
+    history_path = tmp_path / "missing-history.json"
+
+    monkeypatch.setattr(
+        evaluate_nova,
+        "load_checkpoint",
+        _fail_load_checkpoint,
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "evaluate_nova.py",
+            "--compare",
+            "--check-regression",
+            "--history",
+            str(history_path),
+        ],
+    )
+
+    # Comparison mode does not evaluate a checkpoint.
+    # The flag is accepted by argparse.
+    evaluate_nova.main()
+
+
+def test_negative_regression_tolerance_is_rejected(
+    monkeypatch,
+) -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "evaluate_nova.py",
+            "--compare",
+            "--regression-tolerance",
+            "-0.01",
+        ],
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="regression-tolerance must be >= 0",
+    ):
+        evaluate_nova.main()
