@@ -1,5 +1,7 @@
 import argparse
+from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 
 import torch
@@ -124,6 +126,108 @@ def print_comparison(
     )
 
 
+def _json_safe(value):
+    """Replace inf/nan with None so the report is strict, valid JSON."""
+
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+
+    if isinstance(value, dict):
+        return {
+            key: _json_safe(item)
+            for key, item in value.items()
+        }
+
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+
+    return value
+
+
+def _regression_to_dict(regression_check) -> dict[str, object]:
+    return {
+        "current_loss": regression_check.current_loss,
+        "baseline_loss": regression_check.baseline_loss,
+        "tolerance": regression_check.tolerance,
+        "allowed_loss": regression_check.allowed_loss,
+        "change": regression_check.change,
+        "change_percent": regression_check.change_percent,
+        "regressed": regression_check.regressed,
+    }
+
+
+def _build_comparison(
+    result: EvaluationResult,
+    history: EvaluationHistory,
+) -> dict[str, object]:
+    best = history.best_validation
+
+    if best is None:
+        return {
+            "baseline": None,
+            "change": None,
+            "change_percent": None,
+            "improved": None,
+        }
+
+    change = result.val_loss - best.val_loss
+
+    if best.val_loss == 0.0:
+        if result.val_loss == 0.0:
+            change_percent = 0.0
+        else:
+            change_percent = float("inf")
+    else:
+        change_percent = (
+            change / best.val_loss
+        ) * 100.0
+
+    return {
+        "baseline": {
+            "checkpoint": best.checkpoint,
+            "checkpoint_step": best.checkpoint_step,
+            "seed": best.seed,
+            "batches": best.batches,
+            "val_loss": best.val_loss,
+            "val_perplexity": best.val_perplexity,
+        },
+        "change": change,
+        "change_percent": change_percent,
+        "improved": result.val_loss < best.val_loss,
+    }
+
+
+def _build_evaluation_report(
+    result: EvaluationResult,
+    history: EvaluationHistory,
+    regression_check,
+) -> dict[str, object]:
+    """
+    Build the latest.json report.
+
+    `history` must be the history BEFORE the current result is added,
+    otherwise the current evaluation would become its own baseline.
+    """
+
+    return {
+        "evaluation": result.to_dict(),
+        "comparison": _build_comparison(
+            result=result,
+            history=history,
+        ),
+        "regression": _regression_to_dict(
+            regression_check
+        ),
+        "metadata": {
+            "report_version": 1,
+            "total_evaluations": len(history.results) + 1,
+            "generated_at_utc": datetime.now(
+                timezone.utc
+            ).isoformat(),
+        },
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Evaluate a trained NOVA-LM checkpoint"
@@ -192,12 +296,19 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    # getattr keeps the FakeArgs-based tests working.
+    regression_tolerance = getattr(
+        args,
+        "regression_tolerance",
+        DEFAULT_REGRESSION_TOLERANCE,
+    )
+
     if args.limit <= 0:
         raise ValueError(
             "limit must be > 0"
         )
 
-    if not 0.0 <= args.regression_tolerance:
+    if regression_tolerance < 0.0:
         raise ValueError(
             "regression-tolerance must be >= 0"
         )
@@ -312,13 +423,21 @@ def main() -> None:
         ),
     )
 
+    # Order matters: regression check and report are both built
+    # against the OLD history, before the current result is added.
     history = EvaluationHistory.load(
         args.history
     )
 
     regression_check = history.check_regression(
         current=result,
-        tolerance=args.regression_tolerance,
+        tolerance=regression_tolerance,
+    )
+
+    report = _build_evaluation_report(
+        result=result,
+        history=history,
+        regression_check=regression_check,
     )
 
     history.add(result)
@@ -331,8 +450,9 @@ def main() -> None:
 
     args.report.write_text(
         json.dumps(
-            result.to_dict(),
+            _json_safe(report),
             indent=2,
+            sort_keys=True,
         )
         + "\n",
         encoding="utf-8",
