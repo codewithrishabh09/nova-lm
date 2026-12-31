@@ -344,3 +344,282 @@ def test_negative_regression_tolerance_is_rejected(
         match="regression-tolerance must be >= 0",
     ):
         evaluate_nova.main()
+
+
+def test_evaluation_report_contains_required_sections() -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    from nova.training.evaluation import (
+        EvaluationHistory,
+        EvaluationResult,
+        perplexity_from_loss,
+    )
+
+    baseline = EvaluationResult(
+        checkpoint="checkpoint-100.pt",
+        checkpoint_step=100,
+        seed=42,
+        batches=4,
+        train_loss=2.2,
+        train_perplexity=perplexity_from_loss(2.2),
+        val_loss=2.0,
+        val_perplexity=perplexity_from_loss(2.0),
+    )
+
+    current = EvaluationResult(
+        checkpoint="checkpoint-200.pt",
+        checkpoint_step=200,
+        seed=42,
+        batches=4,
+        train_loss=2.0,
+        train_perplexity=perplexity_from_loss(2.0),
+        val_loss=1.8,
+        val_perplexity=perplexity_from_loss(1.8),
+    )
+
+    history = EvaluationHistory([baseline])
+
+    regression_check = history.check_regression(
+        current=current,
+        tolerance=0.0,
+    )
+
+    report = evaluate_nova._build_evaluation_report(
+        result=current,
+        history=history,
+        regression_check=regression_check,
+    )
+
+    assert set(report) == {
+        "evaluation",
+        "comparison",
+        "regression",
+        "metadata",
+    }
+
+
+def test_evaluation_report_contains_current_evaluation() -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    from nova.training.evaluation import (
+        EvaluationHistory,
+        EvaluationResult,
+        perplexity_from_loss,
+    )
+
+    current = EvaluationResult(
+        checkpoint="checkpoint-200.pt",
+        checkpoint_step=200,
+        seed=42,
+        batches=4,
+        train_loss=2.0,
+        train_perplexity=perplexity_from_loss(2.0),
+        val_loss=1.8,
+        val_perplexity=perplexity_from_loss(1.8),
+    )
+
+    history = EvaluationHistory()
+
+    regression_check = history.check_regression(
+        current=current,
+        tolerance=0.0,
+    )
+
+    report = evaluate_nova._build_evaluation_report(
+        result=current,
+        history=history,
+        regression_check=regression_check,
+    )
+
+    assert report["evaluation"] == current.to_dict()
+
+
+def test_evaluation_report_uses_historical_best_for_comparison() -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    from nova.training.evaluation import (
+        EvaluationHistory,
+        EvaluationResult,
+        perplexity_from_loss,
+    )
+
+    best = EvaluationResult(
+        checkpoint="checkpoint-100.pt",
+        checkpoint_step=100,
+        seed=42,
+        batches=4,
+        train_loss=2.2,
+        train_perplexity=perplexity_from_loss(2.2),
+        val_loss=1.8,
+        val_perplexity=perplexity_from_loss(1.8),
+    )
+
+    current = EvaluationResult(
+        checkpoint="checkpoint-200.pt",
+        checkpoint_step=200,
+        seed=42,
+        batches=4,
+        train_loss=2.0,
+        train_perplexity=perplexity_from_loss(2.0),
+        val_loss=1.9,
+        val_perplexity=perplexity_from_loss(1.9),
+    )
+
+    history = EvaluationHistory([best])
+
+    regression_check = history.check_regression(
+        current=current,
+        tolerance=0.0,
+    )
+
+    report = evaluate_nova._build_evaluation_report(
+        result=current,
+        history=history,
+        regression_check=regression_check,
+    )
+
+    comparison = report["comparison"]
+
+    assert comparison["baseline"]["checkpoint_step"] == 100
+    assert comparison["baseline"]["val_loss"] == 1.8
+    assert comparison["change"] == pytest.approx(0.1)
+    assert comparison["change_percent"] == pytest.approx(
+        (0.1 / 1.8) * 100.0
+    )
+    assert comparison["improved"] is False
+
+
+def test_evaluation_report_contains_regression_details() -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    from nova.training.evaluation import (
+        EvaluationHistory,
+        EvaluationResult,
+        perplexity_from_loss,
+    )
+
+    baseline = EvaluationResult(
+        checkpoint="checkpoint-100.pt",
+        checkpoint_step=100,
+        seed=42,
+        batches=4,
+        train_loss=2.2,
+        train_perplexity=perplexity_from_loss(2.2),
+        val_loss=2.0,
+        val_perplexity=perplexity_from_loss(2.0),
+    )
+
+    current = EvaluationResult(
+        checkpoint="checkpoint-200.pt",
+        checkpoint_step=200,
+        seed=42,
+        batches=4,
+        train_loss=2.3,
+        train_perplexity=perplexity_from_loss(2.3),
+        val_loss=2.1,
+        val_perplexity=perplexity_from_loss(2.1),
+    )
+
+    history = EvaluationHistory([baseline])
+
+    regression_check = history.check_regression(
+        current=current,
+        tolerance=0.05,
+    )
+
+    report = evaluate_nova._build_evaluation_report(
+        result=current,
+        history=history,
+        regression_check=regression_check,
+    )
+
+    regression = report["regression"]
+
+    assert regression["current_loss"] == 2.1
+    assert regression["baseline_loss"] == 2.0
+    assert regression["tolerance"] == 0.05
+    assert regression["allowed_loss"] == pytest.approx(2.1)
+    assert regression["regressed"] is False
+
+
+def test_evaluation_report_metadata() -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    from nova.training.evaluation import (
+        EvaluationHistory,
+        EvaluationResult,
+        perplexity_from_loss,
+    )
+
+    current = EvaluationResult(
+        checkpoint="checkpoint-100.pt",
+        checkpoint_step=100,
+        seed=42,
+        batches=4,
+        train_loss=2.2,
+        train_perplexity=perplexity_from_loss(2.2),
+        val_loss=2.0,
+        val_perplexity=perplexity_from_loss(2.0),
+    )
+
+    history = EvaluationHistory()
+
+    regression_check = history.check_regression(
+        current=current,
+        tolerance=0.0,
+    )
+
+    report = evaluate_nova._build_evaluation_report(
+        result=current,
+        history=history,
+        regression_check=regression_check,
+    )
+
+    metadata = report["metadata"]
+
+    assert metadata["report_version"] == 1
+    assert metadata["total_evaluations"] == 1
+    assert isinstance(
+        metadata["generated_at_utc"],
+        str,
+    )
+    assert metadata["generated_at_utc"]
+
+
+def test_evaluation_report_no_baseline() -> None:
+    import scripts.evaluate_nova as evaluate_nova
+
+    from nova.training.evaluation import (
+        EvaluationHistory,
+        EvaluationResult,
+        perplexity_from_loss,
+    )
+
+    current = EvaluationResult(
+        checkpoint="checkpoint-100.pt",
+        checkpoint_step=100,
+        seed=42,
+        batches=4,
+        train_loss=2.2,
+        train_perplexity=perplexity_from_loss(2.2),
+        val_loss=2.0,
+        val_perplexity=perplexity_from_loss(2.0),
+    )
+
+    history = EvaluationHistory()
+
+    regression_check = history.check_regression(
+        current=current,
+        tolerance=0.0,
+    )
+
+    report = evaluate_nova._build_evaluation_report(
+        result=current,
+        history=history,
+        regression_check=regression_check,
+    )
+
+    assert report["comparison"]["baseline"] is None
+    assert report["comparison"]["change"] is None
+    assert report["comparison"]["change_percent"] is None
+    assert report["comparison"]["improved"] is None
