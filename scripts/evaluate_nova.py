@@ -15,6 +15,9 @@ from nova.training.evaluation import (
     EvaluationResult,
     perplexity_from_loss,
 )
+from nova.training.report_validation import (
+    validate_evaluation_report,
+)
 from nova.training.trainer import Trainer, TrainingConfig
 
 
@@ -228,6 +231,86 @@ def _build_evaluation_report(
     }
 
 
+def _print_report_validation(
+    report_path: Path,
+) -> bool:
+    """Validate and print the persisted evaluation report."""
+
+    print()
+    print("NOVA-LM Evaluation Report Validation")
+    print("====================================")
+    print()
+
+    try:
+        raw_report = report_path.read_text(
+            encoding="utf-8"
+        )
+    except OSError as exc:
+        print("Report: FAIL")
+        print(
+            f"Unable to read report: {exc}"
+        )
+        return False
+
+    try:
+        report = json.loads(
+            raw_report
+        )
+    except json.JSONDecodeError as exc:
+        print("Report: FAIL")
+        print(
+            "Invalid JSON: "
+            f"line {exc.lineno}, "
+            f"column {exc.colno}"
+        )
+        return False
+
+    validation = validate_evaluation_report(
+        report
+    )
+
+    print(
+        f"Report version: "
+        f"{validation.report_version}"
+    )
+    print()
+
+    for section in (
+        "evaluation",
+        "comparison",
+        "regression",
+        "metadata",
+    ):
+        errors = validation.section_errors[
+            section
+        ]
+
+        if errors:
+            print(
+                f"{section.title()}: FAIL"
+            )
+
+            for error in errors:
+                print(
+                    f"  - {error}"
+                )
+        else:
+            print(
+                f"{section.title()}: PASS"
+            )
+
+    print()
+
+    if validation.valid:
+        print("Report validation: PASS")
+        return True
+
+    print("Report validation: FAIL")
+    print()
+
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Evaluate a trained NOVA-LM checkpoint"
@@ -237,7 +320,7 @@ def main() -> None:
         "--checkpoint",
         type=Path,
         default=CHECKPOINT_PATH,
-        help="Path to NOVA-LM checkpoint",
+        help="Path to the model checkpoint",
     )
 
     parser.add_argument(
@@ -251,27 +334,33 @@ def main() -> None:
         "--seed",
         type=int,
         default=EVALUATION_SEED,
-        help="Random seed used for deterministic evaluation",
+        help="Deterministic evaluation seed",
     )
 
     parser.add_argument(
         "--report",
         type=Path,
         default=REPORT_PATH,
-        help="Path where the latest evaluation JSON is written",
+        help="Path for the latest evaluation report",
     )
 
     parser.add_argument(
         "--history",
         type=Path,
         default=HISTORY_PATH,
-        help="Path where evaluation history is written",
+        help="Path to evaluation history",
     )
 
     parser.add_argument(
         "--compare",
         action="store_true",
-        help="Compare saved evaluation history without loading a checkpoint",
+        help="Compare saved evaluation history without loading checkpoint",
+    )
+
+    parser.add_argument(
+        "--validate-report",
+        action="store_true",
+        help="Validate the persisted evaluation report without loading checkpoint",
     )
 
     parser.add_argument(
@@ -302,6 +391,22 @@ def main() -> None:
         "regression_tolerance",
         DEFAULT_REGRESSION_TOLERANCE,
     )
+
+    validate_report = getattr(
+        args,
+        "validate_report",
+        False,
+    )
+
+    if validate_report:
+        valid = _print_report_validation(
+            args.report
+        )
+
+        if not valid:
+            raise SystemExit(1)
+
+        return
 
     if args.limit <= 0:
         raise ValueError(
@@ -429,9 +534,11 @@ def main() -> None:
         args.history
     )
 
-    regression_check = history.check_regression(
-        current=result,
-        tolerance=regression_tolerance,
+    regression_check = (
+        history.check_regression(
+            current=result,
+            tolerance=regression_tolerance,
+        )
     )
 
     report = _build_evaluation_report(
@@ -458,129 +565,68 @@ def main() -> None:
         encoding="utf-8",
     )
 
-    summary = history.summary()
-
     print()
     print("NOVA-LM Evaluation")
     print("==================")
     print()
-
     print(
-        f"Checkpoint: {args.checkpoint}"
+        f"Checkpoint: {result.checkpoint}"
     )
-
     print(
-        f"Checkpoint step: "
-        f"{result.checkpoint_step}"
+        f"Step:       {result.checkpoint_step}"
     )
-
     print(
-        f"Evaluation seed: "
-        f"{result.seed}"
+        f"Seed:       {result.seed}"
     )
-
     print(
-        f"Evaluation batches: "
-        f"{result.batches}"
+        f"Batches:    {result.batches}"
     )
-
     print()
-    print("Train")
-    print("-----")
-
     print(
-        f"Loss:       "
+        f"Train Loss:       "
         f"{result.train_loss:.4f}"
     )
-
     print(
-        f"Perplexity: "
+        f"Train Perplexity: "
         f"{result.train_perplexity:.4f}"
     )
-
-    print()
-    print("Validation")
-    print("----------")
-
     print(
-        f"Loss:       "
+        f"Val Loss:         "
         f"{result.val_loss:.4f}"
     )
-
     print(
-        f"Perplexity: "
+        f"Val Perplexity:   "
         f"{result.val_perplexity:.4f}"
     )
 
-    if args.check_regression:
-        print()
-        print("Regression Check")
-        print("----------------")
-
-        if regression_check.baseline_loss is None:
-            print(
-                "Status: PASS"
-            )
-            print(
-                "No previous evaluation exists; "
-                "regression check skipped."
-            )
-        else:
-            print(
-                f"Baseline val_loss: "
-                f"{regression_check.baseline_loss:.4f}"
-            )
-
-            print(
-                f"Allowed val_loss:   "
-                f"{regression_check.allowed_loss:.4f}"
-            )
-
-            if regression_check.change is not None:
-                print(
-                    f"Change:             "
-                    f"{regression_check.change:+.4f}"
-                )
-
-            if regression_check.change_percent is not None:
-                print(
-                    f"Change (%):        "
-                    f"{regression_check.change_percent:+.2f}%"
-                )
-
-            if regression_check.regressed:
-                print(
-                    "Status: FAIL - evaluation regression detected"
-                )
-            else:
-                print(
-                    "Status: PASS - no evaluation regression detected"
-                )
-
     print()
-    print("Evaluation History")
-    print("------------------")
-
+    print("Regression Check")
+    print("----------------")
     print(
-        f"Total evaluations: "
-        f"{summary['total_evaluations']}"
+        f"Baseline Loss: "
+        f"{regression_check.baseline_loss}"
     )
-
     print(
-        f"Best val_loss: "
-        f"{summary['best_val_loss']:.4f}"
+        f"Allowed Loss:  "
+        f"{regression_check.allowed_loss}"
     )
-
     print(
-        f"Best val_perplexity: "
-        f"{summary['best_val_perplexity']:.4f}"
+        f"Change:        "
+        f"{regression_check.change}"
+    )
+    print(
+        f"Change %:      "
+        f"{regression_check.change_percent}"
+    )
+    print(
+        f"Regressed:     "
+        f"{regression_check.regressed}"
     )
 
     print()
     print(
-        f"Latest report: {args.report}"
+        f"Report:  {args.report}"
     )
-
     print(
         f"History: {args.history}"
     )
@@ -589,6 +635,10 @@ def main() -> None:
         args.check_regression
         and regression_check.regressed
     ):
+        print()
+        print(
+            "Evaluation failed regression check."
+        )
         raise SystemExit(1)
 
 
